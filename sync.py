@@ -163,7 +163,20 @@ def sync_review_options(items, ids, dramas, stored_options):
         schema=notion_json('databases/'+review_db);result=schema.get('properties',{}).get('评论的剧',{}).get('select',{}).get('options')
         if not isinstance(result,list) or len(result)<100:raise RuntimeError('评价选项读取不完整')
         return [o['name'] for o in result if isinstance(o,dict) and isinstance(o.get('name'),str)]
-    names=get_options();norm_names=[title_normalized(n) for n in names];raw_names=[normalized(n) for n in names]
+    all_names=get_options()
+    url=os.environ.get('REVIEW_OPTIONS_URL','https://api.cloudofflower.ccwu.cc/options')
+    u=urllib.parse.urlsplit(url)
+    if u.scheme!='https' or not u.hostname or u.username or u.password or u.query or u.fragment:raise ValueError('invalid options URL')
+    if dry and u.hostname=='api.cloudofflower.ccwu.cc':raise ValueError('dry run cannot access production options')
+    def fetch_options(refresh=False):
+        option_headers={'Origin':'https://aishort.cloudofflowers.com','User-Agent':'cloudflower-site-sync/1.0'}
+        if dry and os.environ.get('REVIEW_OPTIONS_TEST_KEY'):option_headers['X-Isolated-Test-Key']=os.environ['REVIEW_OPTIONS_TEST_KEY']
+        req=urllib.request.Request(url+('?refresh=1' if refresh else ''),headers=option_headers)
+        with urllib.request.urlopen(req,timeout=20) as response:data=json.load(response)
+        if not isinstance(data.get('options'),list) or not isinstance(data.get('hidden_options',[]),list):raise ValueError('invalid options result')
+        return data
+    data=fetch_options(); hidden=set(data.get('hidden_options',[]))
+    names=[n for n in all_names if n not in hidden];norm_names=[title_normalized(n) for n in names];raw_names=[normalized(n) for n in names]
     groups={}
     for x in sorted(items,key=lambda x:(x['date'],x.get('added_at',''),x['_block_id'])):groups.setdefault(ids[x['_block_id']],[]).append(x)
     details={d['id']:d for d in dramas};owners={o['option']:o['drama_id'] for o in stored_options}; group_has={o['drama_id'] for o in stored_options}
@@ -184,7 +197,8 @@ def sync_review_options(items, ids, dramas, stored_options):
             elif candidates or any(len(n)>=4 and (t.startswith(n) or n.startswith(t)) for n in norm_names):candidate_seen=True;warnings.append((title,'评价选项候选不唯一或需人工核对'))
         if ident not in group_has and not candidate_seen:
             title=rows[-1]['title'].strip();t=title_normalized(title);n=option_name(title)
-            if sum(t in ts for ts in title_norms.values())>1:warnings.append((title,'同名不同编号，不自动新建共用选项'))
+            if n in hidden:warnings.append((title,'评价选项已隐藏，不自动分配或创建'))
+            elif sum(t in ts for ts in title_norms.values())>1:warnings.append((title,'同名不同编号，不自动新建共用选项'))
             elif len(n)>100 or n in owners:warnings.append((title,'选项名称过长或已归属其他剧'))
             else:owners[n]=ident;to_create.append((ident,title,n))
     if len(to_create)>200:raise RuntimeError('需新建的评价选项过多')
@@ -193,18 +207,18 @@ def sync_review_options(items, ids, dramas, stored_options):
             page=notion_json('pages','POST',{'parent':{'database_id':review_db},'properties':{'标题':{'title':[{'text':{'content':'系统配置临时条目（请勿评价）'}}]},'评论的剧':{'select':{'name':n}}}})
             notion_json('pages/'+page['id'],'PATCH',{'archived':True})
         if to_create:
-            names=get_options()
-            if not all(n in names for _,_,n in to_create):raise RuntimeError('无法确认新评价选项')
+            all_names=get_options()
+            if not all(n in all_names for _,_,n in to_create):raise RuntimeError('无法确认新评价选项')
             proposals.extend({'id':i,'option':n} for i,_,n in to_create)
-        url='https://api.cloudofflower.ccwu.cc/options?refresh=1'
-        for attempt in range(10):
-            try:
-                req=urllib.request.Request(url,headers={'Origin':'https://aishort.cloudofflowers.com','User-Agent':'cloudflower-site-sync/1.0'})
-                with urllib.request.urlopen(req,timeout=20) as response:data=json.load(response)
-                if isinstance(data.get('options'),list) and all(name in data['options'] for name in names):break
-            except Exception as e:print('评价选项同步重试：',type(e).__name__,flush=True)
-            time.sleep(3)
-        else:raise RuntimeError('评价和标签选项未同步')
+    for attempt in range(10):
+        try:
+            data=fetch_options(refresh=not dry)
+            hidden=set(data.get('hidden_options',[]))
+            if all(name in data['options'] or name in hidden for name in all_names):break
+        except Exception as e:print('评价选项同步重试：',type(e).__name__,flush=True)
+        time.sleep(3)
+    else:raise RuntimeError('评价和标签选项未同步')
+    proposals=[p for p in proposals if p['option'] not in hidden]
     result=drama_post('/options',proposals)
     if not isinstance(result.get('assignments'),list) or not isinstance(result.get('conflicts'),list):raise ValueError('invalid option result')
     print('评价选项', '只读演练' if dry else '已同步','待创建',len(to_create),'候选需确认',len(warnings),'归属冲突',len(result['conflicts']),flush=True)
