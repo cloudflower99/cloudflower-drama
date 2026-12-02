@@ -143,7 +143,7 @@ async function loadCatalog(){
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
  try{
   // Revalidate and vary the URL periodically, avoiding stale browser/CDN copies.
-  const r=await fetch('data.json',{cache:catalogFetched?'no-cache':'default',signal:controller.signal});
+  const r=await fetch('data.json',{cache:'no-cache',signal:controller.signal});
   if(r.status===304&&catalogLoaded){catalogStatus.textContent='';return}
   if(!r.ok)throw Error('HTTP '+r.status);const data=await r.json();catalogFetched=true;
   if(!Array.isArray(data.items)||!data.generated)throw Error('invalid catalog');
