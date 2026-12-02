@@ -1,4 +1,4 @@
-import os, json, time, re, pathlib, urllib.request, urllib.error, shutil, datetime
+import os, json, time, re, pathlib, urllib.request, urllib.error, urllib.parse, shutil, datetime, unicodedata
 TOKEN=os.environ.get('NOTION_TOKEN')
 if not TOKEN: raise SystemExit('Missing NOTION_TOKEN repository secret')
 ROOT='41a26fd4d86d80e5ac94e79d297e626a'
@@ -9,7 +9,7 @@ cache_dir=pathlib.Path('.sync-cache'); cache_dir.mkdir(exist_ok=True)
 cache_file=cache_dir/'manifest.json'
 try:
     cache=json.loads(cache_file.read_text(encoding='utf-8')) if cache_file.exists() else {}
-    if cache.get('version')!=2: cache={}
+    if cache.get('version') != 3: cache={'images':cache.get('images',{})}
 except (ValueError,OSError): cache={}
 page_cache=cache.get('pages',{}); image_cache=cache.get('images',{})
 headers={'Authorization':'Bearer '+TOKEN,'Notion-Version':'2022-06-28'}
@@ -102,7 +102,7 @@ def parse_group(group, default_date=''):
                     if re.search(r'\.(?:jpe?g|png|webp|gif)(?:\?|$)',u): cand=u;break
             if cand.startswith('https://') and re.search(r'\.(?:jpe?g|png|webp|gif)(?:\?|$)',cand):
                 img={'id':b['id'],'_src':cand,'last_edited_time':b.get('last_edited_time')};break
-    return {'title':title,'date':date,'rating':rating,'description':'\n\n'.join(description),'links':links,'image':image(img) if img else '', 'added_at': group.get('created_time','') if group.get('created_time','') >= '2026-11-17T03:40:00Z' else ''}
+    return {'_block_id':group['id'],'title':title,'date':date,'rating':rating,'description':'\n\n'.join(description),'links':links,'image':image(img) if img else '', 'added_at': group.get('created_time','') if group.get('created_time','') >= '2026-11-17T03:40:00Z' else ''}
 
 def parse_page(page, default_date=''):
     records=[]
@@ -119,68 +119,97 @@ def stale(ts, now, hours=24):
 def covers_exist(entries):
     return all(not e.get('image') or (out/e['image']).is_file() for e in entries)
 
-def sync_review_options(items):
-    import unicodedata
-    def norm(value):
-        return ''.join(c for c in unicodedata.normalize('NFKC', value).lower() if not c.isspace() and unicodedata.category(c)[0] not in ('P','S'))
-    def option_name(title):
-        return title.replace(',', '，')
-    review_db='00a26fd4d86d827d959a010d5a9d4f12'
-    def notion_json(path, method='GET', body=None):
-        hdr=dict(headers)
-        payload=None
-        if body is not None:
-            hdr['Content-Type']='application/json'; payload=json.dumps(body,ensure_ascii=False).encode()
-        try:
-            return json.loads(request(BASE+path,hdr,method=method,data=payload)[0])
-        except urllib.error.HTTPError as e:
-            try: detail=e.read().decode('utf-8','replace')[:500]
-            except Exception: detail=''
-            raise RuntimeError(f'Notion {method} {path} 失败：HTTP {e.code} {detail}') from None
+def normalized(value):
+    return ''.join(c for c in unicodedata.normalize('NFKC', str(value)).lower() if not c.isspace() and unicodedata.category(c)[0] not in ('P','S'))
+
+def drama_post(path, body):
+    secret=os.environ.get('ADMIN_SYNC_SECRET','');base=os.environ.get('ADMIN_DRAMAS_URL','https://api.cloudofflower.ccwu.cc/admin/dramas').rstrip('/')
+    if not secret:raise ValueError('missing secret')
+    u=urllib.parse.urlsplit(base)
+    if u.scheme!='https' or not u.hostname or u.username or u.password or u.query or u.fragment:raise ValueError('invalid registration URL')
+    if os.environ.get('DRAMA_OPTIONS_DRY_RUN')=='1' and u.hostname=='api.cloudofflower.ccwu.cc':raise ValueError('dry run cannot access production registry')
+    req=urllib.request.Request(base+path,data=json.dumps(body,ensure_ascii=False).encode(),method='POST',headers={'Authorization':'Bearer '+secret,'Content-Type':'application/json','User-Agent':'cloudflower-site-sync/1.0'})
+    with urllib.request.urlopen(req,timeout=120) as response:return json.load(response)
+
+def register_items(items):
+    try:
+        body=[{'block_id':x['_block_id'],'title':x['title'],'title_norm':title_normalized(x['title']),'has_progress':has_progress(x['title']),'date':x['date'],'desc_sig':normalized(x.get('description',''))[:40],'option':None} for x in sorted(items,key=lambda v:(v['date'],v.get('added_at',''),v['_block_id']))]
+        result=drama_post('',body); ids={x['block_id']:x['id'] for x in result['entries']}; dramas=result['dramas']; options=result['options']
+        if len(ids)!=len(items) or any(x['_block_id'] not in ids or type(ids[x['_block_id']]) is not int or ids[x['_block_id']]<1 for x in items) or not isinstance(dramas,list) or not isinstance(options,list):raise ValueError('invalid registry result')
+        known={d['id'] for d in dramas if not d.get('merged_into')}
+        if not set(ids.values())<=known:raise ValueError('invalid registry groups')
+        print('编号统计：',json.dumps(result.get('stats',{}),ensure_ascii=False),flush=True)
+        print('需人工确认：',json.dumps(result.get('needs_review',[]),ensure_ascii=False),flush=True)
+        return ids,dramas,options
+    except Exception as e:
+        print('警告：登记不可用，保持原目录：',('HTTP '+str(e.code)) if isinstance(e,urllib.error.HTTPError) else type(e).__name__,flush=True);return None
+
+# Strip only fully recognized parenthesized progress markers; titles themselves are never rewritten.
+_PROGRESS=re.compile(r'\(\s*(?:(?:(?:更新(?:到|至)?|全)\s*)?\d+\s*(?:集|话|話)?\s*[-–—~至到]\s*\d+\s*(?:集|话|話)?|更新(?:到|至)\s*\d+\s*(?:集|话|話)?|连载(?:中)?|已?完结|全\s*[0-9一二三四五六七八九十百]+\s*集)\s*\)',re.I)
+def title_normalized(value):
+    return normalized(_PROGRESS.sub('',unicodedata.normalize('NFKC',str(value))))
+def has_progress(value):
+    return bool(_PROGRESS.search(unicodedata.normalize('NFKC',str(value))))
+
+def sync_review_options(items, ids, dramas, stored_options):
+    dry=os.environ.get('DRAMA_OPTIONS_DRY_RUN')=='1';review_db='00a26fd4d86d827d959a010d5a9d4f12'
+    def option_name(title):return title.replace(',', '，')
+    def notion_json(path,method='GET',body=None):
+        if dry and method!='GET':raise RuntimeError('演练模式禁止写入 Notion')
+        hdr=dict(headers);payload=None
+        if body is not None:hdr['Content-Type']='application/json';payload=json.dumps(body,ensure_ascii=False).encode()
+        return json.loads(request(BASE+path,hdr,method=method,data=payload)[0])
     def get_options():
-        schema=notion_json('databases/'+review_db)
-        result=schema.get('properties',{}).get('评论的剧',{}).get('select',{}).get('options')
-        if not isinstance(result,list) or len(result)<100: raise RuntimeError('评价选项读取不完整，已停止发布')
+        schema=notion_json('databases/'+review_db);result=schema.get('properties',{}).get('评论的剧',{}).get('select',{}).get('options')
+        if not isinstance(result,list) or len(result)<100:raise RuntimeError('评价选项读取不完整')
         return [o['name'] for o in result if isinstance(o,dict) and isinstance(o.get('name'),str)]
-    names=get_options(); titles=[x.get('title','').strip() for x in items]; nt=[norm(t) for t in titles]; no=[norm(n) for n in names]
-    to_create=[]; ambiguous=[]
-    for title,t in zip(titles,nt):
-        if not t or nt.count(t)!=1:
-            if title: ambiguous.append(title)
-            continue
-        direct=[x for x in no if x==t]
-        if len(direct)==1: continue
-        prefix=[x for x in no if len(x)>=4 and t.startswith(x) and sum(v.startswith(x) for v in nt)==1 and sum(v.startswith(x) for v in no)==1]
-        if not direct and len(prefix)==1: continue
-        if direct or prefix or any(len(x)>=4 and (t.startswith(x) or x.startswith(t)) for x in no):
-            ambiguous.append(title); continue
-        to_create.append(title)
-    if to_create:
-        print('将新建评价选项',len(to_create),'个',flush=True)
-    if len(to_create)>200: raise RuntimeError('需新建的评价选项过多，已停止发布，请核对资源名称')
-    for title in to_create:
-        name=option_name(title)
-        if len(name)>100: raise RuntimeError('剧名过长，无法创建评价选项：'+title[:40])
-        print('新建评价选项：',name,flush=True)
-        page=notion_json('pages','POST',{'parent':{'database_id':review_db},'properties':{'标题':{'title':[{'text':{'content':'系统配置临时条目（请勿评价）'}}]},'评论的剧':{'select':{'name':name}}}})
-        try: notion_json('pages/'+page['id'],'PATCH',{'archived':True})
-        except Exception as e: raise RuntimeError('评价选项已创建但临时条目清理失败，请检查评价数据库回收站') from e
-    if to_create:
-        names=get_options()
-        if not all(option_name(t) in names for t in to_create): raise RuntimeError('无法确认新剧的评价选项，已停止发布')
-    url='https://api.cloudofflower.ccwu.cc/options?refresh=1'
-    for attempt in range(10):
-        try:
-            req=urllib.request.Request(url,headers={'Origin':'https://aishort.cloudofflowers.com','User-Agent':'cloudflower-site-sync/1.0'})
-            with urllib.request.urlopen(req,timeout=20) as response: data=json.load(response)
-            published=data.get('options')
-            if isinstance(published,list) and all(name in published for name in names): break
-        except Exception as e:
-            print('评价选项同步重试：',type(e).__name__,flush=True)
-        time.sleep(3)
-    else: raise RuntimeError('评价和标签选项未同步，已停止发布，请稍后重试')
-    print('评价和标签选项已同步；新建',len(to_create),'个，需人工核对',len(ambiguous),'个',flush=True)
-    if ambiguous: print('需人工核对名称：', '、'.join(ambiguous[:10]),flush=True)
+    names=get_options();norm_names=[title_normalized(n) for n in names];raw_names=[normalized(n) for n in names]
+    groups={}
+    for x in sorted(items,key=lambda x:(x['date'],x.get('added_at',''),x['_block_id'])):groups.setdefault(ids[x['_block_id']],[]).append(x)
+    details={d['id']:d for d in dramas};owners={o['option']:o['drama_id'] for o in stored_options}; group_has={o['drama_id'] for o in stored_options}
+    title_norms={i:{title_normalized(x['title']) for x in rows} for i,rows in groups.items()}
+    proposals=[];to_create=[];warnings=[]
+    for ident,rows in groups.items():
+        candidate_seen=False
+        for x in rows:
+            title=x['title'].strip();t=title_normalized(title);raw=normalized(title)
+            direct=[names[j] for j,n in enumerate(raw_names) if n==raw]
+            canonical=[names[j] for j,n in enumerate(norm_names) if n==t]
+            prefix=[names[j] for j,n in enumerate(norm_names) if len(n)>=4 and t.startswith(n) and sum(any(v.startswith(n) for v in ts) for ts in title_norms.values())==1 and sum(v.startswith(n) for v in norm_names)==1]
+            candidates=direct if direct else canonical if canonical else prefix
+            if len(candidates)==1:
+                candidate_seen=True;candidate=candidates[0];owner=owners.get(candidate)
+                if owner is not None and owner!=ident:warnings.append((title,'候选选项已属于其他剧'))
+                elif owner is None:owners[candidate]=ident;group_has.add(ident);proposals.append({'id':ident,'option':candidate})
+            elif candidates or any(len(n)>=4 and (t.startswith(n) or n.startswith(t)) for n in norm_names):candidate_seen=True;warnings.append((title,'评价选项候选不唯一或需人工核对'))
+        if ident not in group_has and not candidate_seen:
+            title=rows[-1]['title'].strip();t=title_normalized(title);n=option_name(title)
+            if sum(t in ts for ts in title_norms.values())>1:warnings.append((title,'同名不同编号，不自动新建共用选项'))
+            elif len(n)>100 or n in owners:warnings.append((title,'选项名称过长或已归属其他剧'))
+            else:owners[n]=ident;to_create.append((ident,title,n))
+    if len(to_create)>200:raise RuntimeError('需新建的评价选项过多')
+    if not dry:
+        for ident,title,n in to_create:
+            page=notion_json('pages','POST',{'parent':{'database_id':review_db},'properties':{'标题':{'title':[{'text':{'content':'系统配置临时条目（请勿评价）'}}]},'评论的剧':{'select':{'name':n}}}})
+            notion_json('pages/'+page['id'],'PATCH',{'archived':True})
+        if to_create:
+            names=get_options()
+            if not all(n in names for _,_,n in to_create):raise RuntimeError('无法确认新评价选项')
+            proposals.extend({'id':i,'option':n} for i,_,n in to_create)
+        url='https://api.cloudofflower.ccwu.cc/options?refresh=1'
+        for attempt in range(10):
+            try:
+                req=urllib.request.Request(url,headers={'Origin':'https://aishort.cloudofflowers.com','User-Agent':'cloudflower-site-sync/1.0'})
+                with urllib.request.urlopen(req,timeout=20) as response:data=json.load(response)
+                if isinstance(data.get('options'),list) and all(name in data['options'] for name in names):break
+            except Exception as e:print('评价选项同步重试：',type(e).__name__,flush=True)
+            time.sleep(3)
+        else:raise RuntimeError('评价和标签选项未同步')
+    result=drama_post('/options',proposals)
+    if not isinstance(result.get('assignments'),list) or not isinstance(result.get('conflicts'),list):raise ValueError('invalid option result')
+    print('评价选项', '只读演练' if dry else '已同步','待创建',len(to_create),'候选需确认',len(warnings),'归属冲突',len(result['conflicts']),flush=True)
+    if warnings:print('选项待确认：',json.dumps(warnings,ensure_ascii=False),flush=True)
+    if result['conflicts']:print('选项归属冲突：',json.dumps(result['conflicts'],ensure_ascii=False),flush=True)
 
 
 now=datetime.datetime.now(datetime.timezone.utc)
@@ -231,7 +260,29 @@ for p in archive_pages:
     items.extend(entries)
 if len(items)<350: raise SystemExit('Too few shows; refusing to publish incomplete catalog.')
 items.sort(key=lambda x:(x['date'],x.get('added_at','')),reverse=True)
-sync_review_options(items)
-(out/'data.json').write_text(json.dumps({'generated':now.isoformat(),'items':items},ensure_ascii=False),encoding='utf-8')
-tmp=cache_file.with_suffix('.tmp'); tmp.write_text(json.dumps({'version':2,'pages':updated_pages,'images':image_cache,'home_groups':updated_home},ensure_ascii=False),encoding='utf-8');tmp.replace(cache_file)
-print('Built',len(items),'shows')
+registration=register_items(items)
+ids=None
+if registration:
+    try:
+        ids,dramas,stored_options=registration
+        sync_review_options(items,ids,dramas,stored_options)
+    except Exception as e:
+        print('警告：选项登记不可用，保持原目录：',('HTTP '+str(e.code)) if isinstance(e,urllib.error.HTTPError) else type(e).__name__,flush=True)
+        ids=None
+if ids is not None:
+    for x in items:
+        x['id']=ids[x['_block_id']]
+    if os.environ.get('DRAMA_DEDUP_ENABLED') == '1':
+        kept={};output=[]
+        for x in items:
+            if x['id'] in kept:
+                print('隐藏旧发布：',x['title'],x['date'],'保留',kept[x['id']]['date'],flush=True)
+            else: kept[x['id']]=x;output.append(x)
+    else:
+        output=items
+else:output=items
+if len(output)<350:raise SystemExit('Too few shows after deduplication; refusing to publish incomplete catalog.')
+output=[{k:v for k,v in x.items() if k!='_block_id' and (ids is not None or k!='id')} for x in output]
+(out/'data.json').write_text(json.dumps({'generated':now.isoformat(),'items':output},ensure_ascii=False),encoding='utf-8')
+tmp=cache_file.with_suffix('.tmp'); tmp.write_text(json.dumps({'version':3,'pages':updated_pages,'images':image_cache,'home_groups':updated_home},ensure_ascii=False),encoding='utf-8');tmp.replace(cache_file)
+print('Built',len(output),'shows; source entries',len(items))
