@@ -147,7 +147,7 @@ async function load(){
   const key=viewKey();if(loadPending||!key)return;loadPending=true;loadAgain=false;
   try{
     let state=null;try{state=await readJSON('version')}catch{}
-    if(state?.ready&&hasCachedReviews&&loadedDrama===key&&!pending.size&&reviewRevision===String(state.revision)){const nextState=state.stale?'同步暂时受限':'';$('#retry-reviews').hidden=!state.stale;if(cacheState!==nextState){cacheState=nextState;render()}return}
+    if(state?.ready&&hasCachedReviews&&loadedDrama===key&&!pending.size&&reviewRevision===String(state.revision)){const nextState=state.stale?'评价暂未更新':'';$('#retry-reviews').hidden=!state.stale;if(cacheState!==nextState){cacheState=nextState;render()}return}
     let data=await readJSON('reviews?id='+viewId);if(!Array.isArray(data.reviews))throw Error();
     if(viewKey()!==key)return;
     if(viewId){
@@ -157,8 +157,8 @@ async function load(){
     }
     const list=data.reviews.map(fixRow);for(const x of list)pending.delete(x.id);rows=[...pending.values(),...list];hasCachedReviews=true;loadedDrama=key;
     reviewRevision=data.ready?String(data.revision):null;
-    cacheState=data.stale||!data.ready?'同步暂时受限':'';$('#retry-reviews').hidden=!(data.stale||!data.ready);render();
-  }catch{$('#retry-reviews').hidden=false;if(hasCachedReviews||pending.size){cacheState='缓存，更新暂不可用';render()}else{$('#count').textContent='加载失败';$('#message').hidden=false;$('#message').textContent='评价暂时无法加载，请稍后刷新重试。'}}
+    cacheState=data.stale||!data.ready?'评价暂未更新':'';$('#retry-reviews').hidden=!(data.stale||!data.ready);render();
+  }catch{$('#retry-reviews').hidden=false;if(hasCachedReviews||pending.size){cacheState='评价暂未更新';render()}else{$('#count').textContent='加载失败';$('#message').hidden=false;$('#message').textContent='评价暂时无法加载，请稍后刷新重试。'}}
   finally{loadPending=false;if(loadAgain){loadAgain=false;load()}}
 }
 const refreshAll=()=>{load()};
