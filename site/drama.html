@@ -53,22 +53,20 @@ async function readJSON(path){
   finally{clearTimeout(timer)}
  }
 }
-const cachedOptions=cacheRead('options');
 let cacheState='',reviewRevision=null,loadPending=false,loadAgain=false,formNote='';
-// 优先按编号（?id=）定位；旧的 ?title= 链接先在目录里找到这部剧，有编号就转为按编号，没有才按剧名匹配评价入口。
-const params=new URLSearchParams(location.search),paramId=/^[1-9]\d{0,8}$/.test(params.get('id')||'')?Number(params.get('id')):0,paramTitle=(params.get('title')||'').trim(),linkedOption=(params.get('drama')||'').trim(),hasTarget=!!(paramId||paramTitle);
-let viewId=paramId,viewOption=null,displayTitle=paramTitle,dramaNames=[],catalogTitles=null,catalogReady=false,lastCatalog=null,optionsLoaded=false,loadedDrama='',canReview=true;
-const viewKey=()=>viewId?'#'+viewId:(viewOption||'');
-const legacy=()=>!viewId&&!!paramTitle;
-const resolving=()=>hasTarget&&!viewKey()&&(!catalogReady||(legacy()&&!optionsLoaded));
-const fixRow=r=>viewId?{...r,drama:'#'+viewId}:r;
-const tagTarget=()=>viewId?{id:viewId}:{drama:viewOption};
+// 优先按编号定位；旧的 ?title= 链接先在目录里查找编号。
+const params=new URLSearchParams(location.search),paramId=/^[1-9]\d{0,8}$/.test(params.get('id')||'')?Number(params.get('id')):0,paramTitle=(params.get('title')||'').trim(),hasTarget=!!(paramId||paramTitle);
+let viewId=paramId,displayTitle=paramTitle,catalogReady=false,lastCatalog=null,loadedDrama='',canReview=true;
+const viewKey=()=>viewId?'#'+viewId:'';
+const resolving=()=>hasTarget&&!viewKey()&&!catalogReady;
+const fixRow=r=>({...r,drama:'#'+viewId});
+const tagTarget=()=>({id:viewId});
 const dramaInput=$('#drama');
 if(hasTarget){
  const shareButton=$('#share-drama'),shareBox=$('#share-result'),shareMessage=$('#share-message'),shareInput=$('#share-url');
  shareButton.hidden=false;
  shareButton.addEventListener('click',async()=>{
-  const url=new URL('drama.html',location.href);if(viewId)url.searchParams.set('id',String(viewId));else{url.searchParams.set('title',paramTitle);if(linkedOption)url.searchParams.set('drama',linkedOption)}
+  const url=new URL('drama.html',location.href);if(viewId)url.searchParams.set('id',String(viewId));else url.searchParams.set('title',paramTitle)
   const shareUrl=url.href,name=displayTitle||'这部剧';shareBox.hidden=true;shareInput.hidden=true;
   if(navigator.share){try{await navigator.share({title:name,text:'来看看这部剧：'+name,url:shareUrl});return}catch(e){if(e.name==='AbortError')return}}
   try{if(!navigator.clipboard?.writeText)throw Error('clipboard unavailable');await navigator.clipboard.writeText(shareUrl);shareMessage.textContent='链接已复制，可以分享给朋友。'}
@@ -88,31 +86,21 @@ async function loadDramaTags(force=false){
  const key=viewKey();
  if(!key){tagStatus.textContent=resolving()?'正在确认剧集…':'这部剧暂未开放标签。';tagToggle.disabled=true;return}
  if(tagLoading||(!force&&tagDramaLoaded===key))return;tagLoading=true;tagToggle.disabled=true;tagStatus.textContent='正在加载标签…';
- try{let res=await fetch(API+(viewId?'/tags?id='+viewId:'/tags?drama='+encodeURIComponent(viewOption)));let data=await res.json();if(!res.ok||!Array.isArray(data.options)||!Array.isArray(data.tags))throw Error();if(viewKey()!==key)return;tagDramaLoaded=key;tagOptions=data.options;tagRows=data.tags;tagStatus.textContent='';tagToggle.disabled=false;drawTags()}catch{tagStatus.textContent='标签暂时无法加载，请稍后重试。';tagToggle.disabled=false;tagToggle.textContent='重试标签'}finally{tagLoading=false}
+ try{let res=await fetch(API+'/tags?id='+viewId);let data=await res.json();if(!res.ok||!Array.isArray(data.options)||!Array.isArray(data.tags))throw Error();if(viewKey()!==key)return;tagDramaLoaded=key;tagOptions=data.options;tagRows=data.tags;tagStatus.textContent='';tagToggle.disabled=false;drawTags()}catch{tagStatus.textContent='标签暂时无法加载，请稍后重试。';tagToggle.disabled=false;tagToggle.textContent='重试标签'}finally{tagLoading=false}
 }
 tagToggle.onclick=()=>{if(!tagDramaLoaded){loadDramaTags(true);return}tagChoices.hidden=!tagChoices.hidden;tagCreate.hidden=tagChoices.hidden;tagToggle.setAttribute('aria-expanded',String(!tagChoices.hidden));tagToggle.textContent=tagChoices.hidden?'选择标签':'收起标签'};
 tagCreate.onsubmit=async e=>{e.preventDefault();let tag=tagNew.value.trim();if(!tag||!tagDramaLoaded)return;let btn=tagCreate.querySelector('button');btn.disabled=true;tagStatus.textContent='正在创建…';try{let res=await fetch(API+'/tags',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...tagTarget(),tag,selected:true,create:true})});let data=await res.json();if(!res.ok)throw Error(data.error||'创建失败');if(!tagOptions.includes(data.tag))tagOptions.push(data.tag);tagRows=tagRows.filter(x=>x.tag!==data.tag);tagRows.push(data);tagNew.value='';tagStatus.textContent='已添加并选择，可再次点击取消。';drawTags()}catch(err){tagStatus.textContent=err.message||'标签暂时无法创建，请重试。'}finally{btn.disabled=false}};
 
-const matchNorm=s=>(s||'').normalize('NFKC').toLocaleLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');
 function setHeading(){
  if(!hasTarget){$('#drama-title').textContent='未指定剧集';$('#drama-score').textContent='请返回目录选择一部剧。';return}
  $('#drama-title').textContent=displayTitle?displayTitle+' 的全部评价':'剧集评价 💬';document.title=displayTitle?displayTitle+' 的全部评价':'剧集评价 · 在云的背面种花';
 }
 function updateForm(){
  const ok=!!viewKey()&&canReview,note=ok?'':resolving()?'正在确认剧集…':hasTarget?'这部剧暂未开放评价，请稍后再试。':'';
- dramaInput.value=displayTitle||viewOption||'';dramaInput.readOnly=true;$('#drama-toggle').hidden=true;dramaInput.disabled=!ok;$('#submit').disabled=!ok;
+ dramaInput.value=displayTitle||'';dramaInput.readOnly=true;$('#drama-toggle').hidden=true;dramaInput.disabled=!ok;$('#submit').disabled=!ok;
  if(note||formNote)$('#status').textContent=note;formNote=note;
 }
 function afterResolve(){setHeading();updateForm();loadDramaTags();render();const key=viewKey();if(key&&loadedDrama!==key)load()}
-function resolveLegacy(){
- if(!legacy()||!optionsLoaded)return;
- const n=matchNorm(paramTitle),opts=dramaNames.map(matchNorm),exact=opts.map((v,i)=>v===n?i:-1).filter(i=>i>=0);
- let choices=exact;
- if(!choices.length&&catalogTitles){const ts=catalogTitles.map(matchNorm);choices=opts.map((v,i)=>v.length>=4&&n.startsWith(v)&&ts.filter(t=>t.startsWith(v)).length===1&&opts.filter(t=>t.startsWith(v)).length===1?i:-1).filter(i=>i>=0)}
- if(choices.length===1)viewOption=dramaNames[choices[0]];
- else if(linkedOption&&dramaNames.includes(linkedOption)&&matchNorm(linkedOption)===n)viewOption=linkedOption;
- afterResolve();
-}
 function resourceLink(name,raw){
  let url;try{url=new URL(raw);if(url.protocol!=='https:')return null}catch{return null}
  const group=document.createElement('span');group.className='resource-group';const link=document.createElement('a');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';link.textContent=name+' ↗';group.append(link);
@@ -149,18 +137,18 @@ const norm=s=>(s||'').toLocaleLowerCase().normalize('NFKC');
 function render(){
  const key=viewKey(),term=norm($('#filter').value.trim()),allForDrama=key?rows:[],data=ReviewTools.sort(allForDrama.filter(x=>!term||norm(x.content).includes(term)));
  const rated=allForDrama.filter(x=>x.rating>=0.5&&x.rating<=5),waiting=!hasCachedReviews&&!pending.size;
- $('#drama-score').textContent=!hasTarget?'请返回目录选择一部剧。':resolving()?'正在确认剧集…':!key?'暂未找到对应的评价入口。':waiting?'评价正在加载…':rated.length?'★ '+(rated.reduce((a,x)=>a+x.rating,0)/rated.length).toFixed(1)+' / 5 · '+rated.length+' 条评分':'☆ 暂无评分，欢迎成为第一位评价的观众。';
- $('#count').textContent=waiting?'正在加载…':data.length+' 条评价'+(cacheState?' · '+cacheState:'');
+ $('#drama-score').textContent=!hasTarget?'请返回目录选择一部剧。':resolving()?'正在确认剧集…':!key?'☆ 暂无评分。':waiting?'评价正在加载…':rated.length?'★ '+(rated.reduce((a,x)=>a+x.rating,0)/rated.length).toFixed(1)+' / 5 · '+rated.length+' 条评分':'☆ 暂无评分，欢迎成为第一位评价的观众。';
+ $('#count').textContent=waiting&&key?'正在加载…':data.length+' 条评价'+(cacheState?' · '+cacheState:'');
  $('#list').replaceChildren();
  for(const x of data.slice(0,limit)){let card=document.createElement('article');card.className='review-card';let title=document.createElement('h3');title.textContent=displayTitle||(viewId?'本剧':x.drama)||'未注明剧集';let meta=document.createElement('div');meta.className='meta';let star=document.createElement('span');star.className='stars';renderStars(star,x.rating);let who=document.createElement('span');who.textContent=x.author||'匿名观众';let time=document.createElement('time');if(x.time){time.dateTime=x.time;time.textContent=new Date(x.time).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})}meta.append(star,who,time);let p=document.createElement('p');p.className='review-content';p.textContent=x.content;card.append(title,meta,p);if(x.id){card.append(CloudLikes.button('review',x.id));card.append(ReviewTools.selector(x))}$('#list').append(card)}
- $('#message').hidden=data.length>0;$('#message').textContent=!key?(resolving()?'正在确认剧集…':'暂时无法匹配这部剧的评价，请稍后再试。'):waiting?'评价正在加载…':term?'没有找到匹配的评价。':'还没有评价，欢迎留下第一条短评。';$('#more').hidden=data.length<=limit;
+ $('#message').hidden=data.length>0;$('#message').textContent=!key?(resolving()?'正在确认剧集…':'暂无评价，剧集编号暂不可用。'):waiting?'评价正在加载…':term?'没有找到匹配的评价。':'还没有评价，欢迎留下第一条短评。';$('#more').hidden=data.length<=limit;
 }
 async function load(){
   const key=viewKey();if(loadPending||!key)return;loadPending=true;loadAgain=false;
   try{
     let state=null;try{state=await readJSON('version')}catch{}
     if(state?.ready&&hasCachedReviews&&loadedDrama===key&&!pending.size&&reviewRevision===String(state.revision)){const nextState=state.stale?'同步暂时受限':'';$('#retry-reviews').hidden=!state.stale;if(cacheState!==nextState){cacheState=nextState;render()}return}
-    let data=await readJSON(viewId?'reviews?id='+viewId:'reviews?drama='+encodeURIComponent(viewOption));if(!Array.isArray(data.reviews))throw Error();
+    let data=await readJSON('reviews?id='+viewId);if(!Array.isArray(data.reviews))throw Error();
     if(viewKey()!==key)return;
     if(viewId){
       // 已合并作废的编号：后端会返回并入后的编号，页面跟着切换过去。
@@ -173,32 +161,28 @@ async function load(){
   }catch{$('#retry-reviews').hidden=false;if(hasCachedReviews||pending.size){cacheState='缓存，更新暂不可用';render()}else{$('#count').textContent='加载失败';$('#message').hidden=false;$('#message').textContent='评价暂时无法加载，请稍后刷新重试。'}}
   finally{loadPending=false;if(loadAgain){loadAgain=false;load()}}
 }
-let optionsLoadedOK=false,optionsLoading=false;
-function fillOptions(names){dramaNames=names;optionsLoaded=true;resolveLegacy()}
-async function loadOptions(){if(optionsLoading)return;optionsLoading=true;try{let data=await readJSON('options');if(!Array.isArray(data.options))throw Error();cacheWrite('options',data.options);optionsLoadedOK=true;fillOptions(data.options)}catch{}finally{optionsLoading=false}}
-function startLegacy(){if(!legacy())return;if(cachedOptions&&!optionsLoaded)fillOptions(cachedOptions);if(!optionsLoadedOK)loadOptions()}
-const refreshAll=()=>{load();if(catalogReady)startLegacy()};
+const refreshAll=()=>{load()};
 $('#retry-reviews').addEventListener('click',refreshAll);
 let filterTimer;const scheduleFilter=()=>{clearTimeout(filterTimer);filterTimer=setTimeout(()=>{limit=20;render()},120)};$('#filter').addEventListener('input',e=>{if(!e.isComposing)scheduleFilter()});$('#filter').addEventListener('compositionend',scheduleFilter);$('#more').addEventListener('click',()=>{limit+=20;render()});
-$('#form').addEventListener('submit',async e=>{e.preventDefault();if(!viewKey())return;let token=window.turnstile?.getResponse();if(!token){$('#status').textContent='请先完成人机验证。';return}$('#submit').disabled=true;$('#status').textContent='正在提交…';try{let res=await fetch(API+'/reviews',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...(viewId?{id:viewId}:{drama:viewOption}),rating:Number(document.querySelector('input[name="rating"]:checked')?.value||0),content:$('#content').value,token})});let data=await res.json();if(!res.ok)throw Error(data.error||'提交失败');const rv=fixRow(data.review);pending.set(rv.id,rv);rows=[rv,...rows.filter(x=>x.id!==rv.id)];render();$('#content').value='';document.querySelectorAll('input[name="rating"]').forEach(el=>el.checked=false);updateStars();$('#status').textContent='提交成功，感谢分享！';await load()}catch(err){$('#status').textContent=err.message||'提交失败，请稍后重试。'}finally{window.turnstile?.reset();$('#submit').disabled=!(viewKey()&&canReview)}});
+$('#form').addEventListener('submit',async e=>{e.preventDefault();if(!viewKey())return;let token=window.turnstile?.getResponse();if(!token){$('#status').textContent='请先完成人机验证。';return}$('#submit').disabled=true;$('#status').textContent='正在提交…';try{let res=await fetch(API+'/reviews',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:viewId,rating:Number(document.querySelector('input[name="rating"]:checked')?.value||0),content:$('#content').value,token})});let data=await res.json();if(!res.ok)throw Error(data.error||'提交失败');const rv=fixRow(data.review);pending.set(rv.id,rv);rows=[rv,...rows.filter(x=>x.id!==rv.id)];render();$('#content').value='';document.querySelectorAll('input[name="rating"]').forEach(el=>el.checked=false);updateStars();$('#status').textContent='提交成功，感谢分享！';await load()}catch(err){$('#status').textContent=err.message||'提交失败，请稍后重试。'}finally{window.turnstile?.reset();$('#submit').disabled=!(viewKey()&&canReview)}});
 function validCatalog(x){return x&&Array.isArray(x.items)&&typeof x.generated==='string'&&!Number.isNaN(Date.parse(x.generated))}
 let catalogVersion=null,detailDisplayed=false;
 function applyDetailCatalog(data,showMissing=false){
- lastCatalog=data;catalogVersion=data.generated;catalogTitles=data.items.map(x=>x.title);catalogReady=true;
+ lastCatalog=data;catalogVersion=data.generated;catalogReady=true;
  let list=[];
  if(viewId)list=data.items.filter(x=>x.id===viewId);
  else if(paramTitle){const hit=data.items.find(x=>x.title===paramTitle);if(hit){if(hit.id){viewId=hit.id;list=data.items.filter(x=>x.id===viewId)}else list=[hit]}}
  list=visibleReleases(list);
  if(list.length)displayTitle=list[list.length-1].title;
  if(list.length||showMissing){renderDetail(list);detailDisplayed=!!list.length}
- startLegacy();afterResolve();
+ afterResolve();
 }
 if(hasTarget){
  let embedded=null;try{embedded=JSON.parse($('#catalog-bootstrap')?.textContent||'null')}catch{}
  const cached=cacheObject('catalog'),saved=cached?{items:cached.value,generated:cached.revision}:null;
  const initial=validCatalog(embedded)&&(!validCatalog(saved)||embedded.generated>=saved.generated)?embedded:saved;
  if(validCatalog(initial))applyDetailCatalog(initial);
- fetch('data.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{if(!validCatalog(data))throw Error();if(!catalogVersion||data.generated>=catalogVersion){if(data.generated!==catalogVersion||!detailDisplayed)applyDetailCatalog(data,true);cacheWrite('catalog',data.items,data.generated)}}).catch(()=>{catalogReady=true;if(!detailDisplayed){catalogTitles=catalogTitles||[];renderDetail([]);startLegacy();afterResolve()}else{const note=document.createElement('p');note.className='detail-fallback';note.textContent='详情暂时无法更新，显示已有内容。';$('#drama-detail').append(note)}});
+ fetch('data.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{if(!validCatalog(data))throw Error();if(!catalogVersion||data.generated>=catalogVersion){if(data.generated!==catalogVersion||!detailDisplayed)applyDetailCatalog(data,true);cacheWrite('catalog',data.items,data.generated)}}).catch(()=>{catalogReady=true;if(!detailDisplayed){renderDetail([]);afterResolve()}else{const note=document.createElement('p');note.className='detail-fallback';note.textContent='详情暂时无法更新，显示已有内容。';$('#drama-detail').append(note)}});
 }else renderDetail([]);
 afterResolve();
 setInterval(()=>{if(!document.hidden)refreshAll()},120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshAll()});window.addEventListener('online',refreshAll);
