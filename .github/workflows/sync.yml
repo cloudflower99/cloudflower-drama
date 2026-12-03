@@ -145,6 +145,8 @@ jobs:
                   if boundary:
                       cut = last + boundary.start()
                       main, english = title[:cut].strip(), title[cut:].strip()
+              if x.get('title_zh') is not None or x.get('title_en') is not None:
+                  main, english = str(x.get('title_zh') or ''), str(x.get('title_en') or '')
               href = 'drama.html?' + urlencode({'id': x['id']} if x.get('id') else {'title': title})
               image = str(x.get('thumbnail') or x.get('image') or '')
               image_scheme = scheme(image)
