@@ -28,7 +28,7 @@ async function readJSON(path){
   finally{clearTimeout(timer)}
  }
 }
-const savedReviewObject=cacheObject('reviews');reviewRevision=savedReviewObject?.revision??null;
+const savedReviewObject=cacheObject('summary');reviewRevision=savedReviewObject?.revision??null;
 const savedOptions=cacheRead('options'),savedReviews=savedReviewObject?.value||null;
 if(savedOptions){optionNames=savedOptions;optionsReady=true}if(savedReviews){reviewRows=savedReviews;hasReviewData=true;if(optionsReady){reviewReady=true;reviewSyncState='updating'}}
 let reviewPreviews=new Map();try{const data=JSON.parse(document.querySelector('#review-bootstrap')?.textContent||'{}');if(data&&typeof data==='object'&&!Array.isArray(data))reviewPreviews=new Map(Object.entries(data))}catch{}
@@ -49,7 +49,7 @@ function updateSortNotice(){let status=reviewSyncState==='loading'&&reviewPrevie
 const norm=x=>(x||'').normalize('NFKC').toLocaleLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');
 function rebuildScores(){
   const titles=all.map(x=>x.title), ts=titles.map(norm), opts=optionNames.map(norm), grouped=new Map(), exact=new Map(), prefixes=new Map();
-  for(const r of reviewRows){if(!grouped.has(r.drama))grouped.set(r.drama,[]);grouped.get(r.drama).push(r)}
+  for(const s of reviewRows)grouped.set(s.drama,s);
   // Compute prefix uniqueness once per option, not repeatedly for every title.
   for(let j=0;j<opts.length;j++){
     const v=opts[j];if(!exact.has(v))exact.set(v,[]);exact.get(v).push(j);
@@ -63,21 +63,20 @@ function rebuildScores(){
   for(let i=0;i<titles.length;i++){
     const direct=exact.get(ts[i])||[],possible=direct.length?direct:(prefixes.get(i)||[]);
     if(possible.length!==1)continue;
-    const option=optionNames[possible[0]],reviews=(grouped.get(option)||[]).slice().sort((a,b)=>(b.time||'').localeCompare(a.time||''));
-    const rated=reviews.filter(r=>r.rating>=0.5&&r.rating<=5),total=rated.reduce((sum,r)=>sum+r.rating,0);
-    reviewByTitle.set(titles[i],{option,reviews,count:rated.length,score:rated.length?total/rated.length:null,average:rated.length?(total/rated.length).toFixed(1):null});
+    const option=optionNames[possible[0]],s=grouped.get(option),score=s&&s.count?s.sum/s.count:null;
+    reviewByTitle.set(titles[i],{option,reviews:s?.reviews||[],hasReviews:!!s?.total,count:s?.count||0,score,average:score==null?null:score.toFixed(1)});
   }
 }
 async function refreshReviews(){
   if(reviewFetchPending)return;reviewFetchPending=true;retryReviews.disabled=true;
   const get=readJSON,previousState=reviewSyncState;let changed=false;
   try{
-    const [opts,version]=await Promise.allSettled([optionsFetched&&Date.now()-optionsLastFetch<60000?Promise.resolve(null):get('options'),get(hasReviewData?'version':'reviews')]);
+    const [opts,version]=await Promise.allSettled([optionsFetched&&Date.now()-optionsLastFetch<60000?Promise.resolve(null):get('options'),get(hasReviewData?'version':'summary')]);
     if(opts.status==='fulfilled'&&opts.value&&Array.isArray(opts.value.options)){const names=opts.value.options,different=!optionsReady||names.length!==optionNames.length||names.some((v,i)=>v!==optionNames[i]);optionsReady=optionsFetched=true;optionsLastFetch=Date.now();if(different){optionNames=names;cacheWrite('options',optionNames);changed=true}}
     let state=version.status==='fulfilled'?version.value:null;
     if(!state||!state.ready||!hasReviewData||reviewRevision!==String(state.revision)){
-      let data=Array.isArray(state?.reviews)?state:await get('reviews');if(!Array.isArray(data.reviews))throw Error('reviews');reviewRows=data.reviews;hasReviewData=true;changed=true;
-      reviewRevision=data.ready?String(data.revision):null;cacheWrite('reviews',reviewRows,reviewRevision);
+      let data=Array.isArray(state?.reviews)?state:await get('summary');if(!Array.isArray(data.reviews))throw Error('reviews');reviewRows=data.reviews;hasReviewData=true;changed=true;
+      reviewRevision=data.ready?String(data.revision):null;cacheWrite('summary',reviewRows,reviewRevision);
       state=data;
     }
     reviewSyncState=state.stale||!state.ready||opts.status==='rejected'?'stale':'fresh';
@@ -128,12 +127,15 @@ let renderQueued=false;
 function scheduleFilter(){if(renderQueued)return;renderQueued=true;requestAnimationFrame(()=>{renderQueued=false;filter(true)})}
 let searchTimer;const scheduleSearch=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>filter(),120)};document.querySelector('#search-form').addEventListener('submit',e=>{e.preventDefault();clearTimeout(searchTimer);filter()});q.addEventListener('input',e=>{if(!e.isComposing)scheduleSearch()});q.addEventListener('compositionend',scheduleSearch);if(dateFilter)dateFilter.addEventListener('change',()=>{dateManuallySelected=true;q.value='';filter()});more.addEventListener('click',append);sortOrder.addEventListener('change',()=>{updateSortNotice();filter()});document.addEventListener('cloudlikeschange',()=>{updateSortNotice();if(sortOrder.value==='likes'&&all.length)scheduleFilter()});
 const retryCatalog=element('button','inline-retry catalog-retry','重试加载目录');retryCatalog.type='button';retryCatalog.hidden=true;msg.after(retryCatalog);retryCatalog.addEventListener('click',loadCatalog);
-function applyCatalog(items,version){
-  const previousDate=dateFilter.value;if(catalogVersion&&catalogVersion!==version)optionsFetched=false;all=items;catalogVersion=version;catalogLoaded=true;rebuildScores();
-  const dates=[...new Set(all.map(x=>x.date||'undated'))].sort((a,b)=>a==='undated'?1:b==='undated'?-1:b.localeCompare(a));
-  dateFilter.replaceChildren();const allDates=element('option','','全部日期');allDates.value='all';dateFilter.append(allDates);
-  for(const date of dates){const opt=element('option','',date==='undated'?'日期未注明':date);opt.value=date;dateFilter.append(opt)}
-  dateFilter.value=dateManuallySelected&&(previousDate==='all'||dates.includes(previousDate))?previousDate:(dates[0]||'all');
+let catalogPartial=false;
+function applyCatalog(items,version,partial=false){
+  const previousDate=dateFilter.value;if(catalogVersion&&catalogVersion!==version)optionsFetched=false;all=items;catalogVersion=version;catalogLoaded=true;catalogPartial=partial;rebuildScores();
+  if(!partial){
+    const dates=[...new Set(all.map(x=>x.date||'undated'))].sort((a,b)=>a==='undated'?1:b==='undated'?-1:b.localeCompare(a));
+    dateFilter.replaceChildren();const allDates=element('option','','全部日期');allDates.value='all';dateFilter.append(allDates);
+    for(const date of dates){const opt=element('option','',date==='undated'?'日期未注明':date);opt.value=date;dateFilter.append(opt)}
+    dateFilter.value=dateManuallySelected&&(previousDate==='all'||dates.includes(previousDate))?previousDate:(dates[0]||'all');
+  }
   document.querySelector('#updated').textContent='最近同步：'+new Date(version).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'});
   filter(true);
 }
@@ -148,7 +150,7 @@ async function loadCatalog(){
   if(!r.ok)throw Error('HTTP '+r.status);const data=await r.json();catalogFetched=true;
   if(!Array.isArray(data.items)||!data.generated)throw Error('invalid catalog');
   if(catalogVersion&&data.generated<catalogVersion){catalogStatus.textContent='服务器数据较旧，显示上次同步的内容。';return}
-  catalogETag=r.headers.get('etag');if(data.generated===catalogVersion){catalogStatus.textContent='';return}
+  catalogETag=r.headers.get('etag');if(data.generated===catalogVersion&&!catalogPartial){catalogStatus.textContent='';return}
   applyCatalog(data.items,data.generated);cacheWrite('catalog',all,catalogVersion);
   catalogStatus.textContent='';
  }catch{
@@ -161,7 +163,8 @@ const savedCatalog=cacheObject('catalog');
 let bootstrap=null;try{bootstrap=JSON.parse(document.querySelector('#catalog-bootstrap')?.textContent||'null')}catch{}
 const validSnapshot=x=>x&&Array.isArray(x.items)&&typeof x.generated==='string'&&!Number.isNaN(Date.parse(x.generated));
 const savedSnapshot=savedCatalog?{items:savedCatalog.value,generated:savedCatalog.revision}:null;
-const initial=validSnapshot(bootstrap)&&(!validSnapshot(savedSnapshot)||bootstrap.generated>=savedSnapshot.generated)?bootstrap:savedSnapshot;
-if(validSnapshot(initial))applyCatalog(initial.items,initial.generated);
+const useSaved=validSnapshot(savedSnapshot)&&(!validSnapshot(bootstrap)||savedSnapshot.generated>=bootstrap.generated);
+const initial=useSaved?savedSnapshot:bootstrap;
+if(validSnapshot(initial))applyCatalog(initial.items,initial.generated,!useSaved&&!!bootstrap.partial);
 loadCatalog();setInterval(()=>{if(!document.hidden)loadCatalog()},300000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)loadCatalog()});window.addEventListener('online',loadCatalog);

@@ -93,6 +93,7 @@ jobs:
               dates.append('undated')
           selected = dates[0] if dates else 'all'
           visible = [x for x in data['items'] if selected == 'all' or (x.get('date') or 'undated') == selected]
+          home_payload = json.dumps({'generated': data['generated'], 'partial': True, 'items': visible}, ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c').replace('>', r'\u003e').replace('&', r'\u0026')
           options = '<option value="all">全部日期</option>' + ''.join('<option value="' + esc(d) + '"' + (' selected' if d == selected else '') + '>' + ('日期未注明' if d == 'undated' else esc(d)) + '</option>' for d in dates)
           # Public review snapshots are optional; failure must not block publishing.
           from urllib.request import Request, urlopen
@@ -110,7 +111,7 @@ jobs:
           try:
               with ThreadPoolExecutor(max_workers=2) as pool:
                   future_options = pool.submit(public_json, 'options')
-                  future_reviews = pool.submit(public_json, 'reviews')
+                  future_reviews = pool.submit(public_json, 'summary')
                   option_data, review_data = future_options.result(), future_reviews.result()
               if not isinstance(option_data.get('options'), list) or not isinstance(review_data.get('reviews'), list) or not review_data.get('ready') or review_data.get('stale'):
                   raise ValueError('review snapshot unavailable')
@@ -119,16 +120,17 @@ jobs:
                   if isinstance(name, str): name_index.setdefault(normalized(name), []).append(name)
               groups = {}
               for row in review_data['reviews']:
-                  if isinstance(row, dict) and isinstance(row.get('drama'), str): groups.setdefault(row['drama'], []).append(row)
+                  if isinstance(row, dict) and isinstance(row.get('drama'), str): groups[row['drama']] = row
               for item in visible[:18]:
                   title = str(item.get('title') or '')
                   matches = name_index.get(normalized(title), [])
                   if len(matches) != 1: continue
                   option = matches[0]
-                  rows = sorted(groups.get(option, []), key=lambda r: str(r.get('time') or ''), reverse=True)
-                  ratings = [r['rating'] for r in rows if type(r.get('rating')) in (int, float) and 0.5 <= r['rating'] <= 5]
-                  latest = [{k: r.get(k) for k in ('id','author','content','rating','time')} for r in rows if isinstance(r.get('content'), str) and r['content'].strip()][:3]
-                  previews[title] = {'option': option, 'reviews': latest, 'hasReviews': bool(rows), 'count': len(ratings), 'score': sum(ratings) / len(ratings) if ratings else None, 'average': format(sum(ratings) / len(ratings), '.1f') if ratings else None}
+                  s = groups.get(option) or {}
+                  n = s.get('count') if type(s.get('count')) is int else 0
+                  total = s.get('sum') if type(s.get('sum')) in (int, float) else 0
+                  latest = [{k: r.get(k) for k in ('id','author','content','rating','time')} for r in (s.get('reviews') or []) if isinstance(r, dict) and isinstance(r.get('content'), str) and r['content'].strip()][:3]
+                  previews[title] = {'option': option, 'reviews': latest, 'hasReviews': bool(s.get('total')), 'count': n, 'score': total / n if n else None, 'average': format(total / n, '.1f') if n else None}
           except Exception as exc:
               previews = {}
               print('Review preview skipped:', type(exc).__name__)
@@ -184,14 +186,7 @@ jobs:
               raise SystemExit('Expected exactly one body closing tag')
           review_payload = json.dumps(previews, ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c').replace('>', r'\u003e').replace('&', r'\u0026')
           html = html.replace('</head>', '<link rel="preconnect" href="https://api.cloudofflower.ccwu.cc" crossorigin></head>', 1)
-          html = html.replace('</body>', '<script type="application/json" id="catalog-bootstrap">' + payload + '</script><script type="application/json" id="review-bootstrap">' + review_payload + '</script></body>')
-          page.write_text(html, encoding='utf-8')
-          page = Path('site/drama.html')
-          html = page.read_text(encoding='utf-8')
-          marker = "<script>\n'use strict';const API="
-          if html.count(marker) != 1:
-              raise SystemExit('Expected exactly one detail script')
-          html = html.replace(marker, '<script type="application/json" id="catalog-bootstrap">' + payload + '</script>' + marker, 1)
+          html = html.replace('</body>', '<script type="application/json" id="catalog-bootstrap">' + home_payload + '</script><script type="application/json" id="review-bootstrap">' + review_payload + '</script></body>')
           page.write_text(html, encoding='utf-8')
           PYCODE
       - name: Prevent search indexing of HTML pages
