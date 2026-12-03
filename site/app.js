@@ -68,7 +68,7 @@ function makeTags(list,x){
  return wrap;
 }
 
-function updateSortNotice(){let status=reviewSyncState==='loading'&&reviewPreviews.size?'评价为快照，正在更新':reviewSyncState==='updating'?'评价为缓存，正在更新':reviewSyncState==='stale'?'评价或剧集列表更新暂不可用':reviewSyncState==='failed'?reviewPreviews.size?'评价快照，更新暂不可用':'评价暂时无法加载，正在重试':' ';sortNotice.textContent=(sortOrder.value==='rating'&&reviewReady?'未评分靠后 · ':'')+(sortOrder.value==='likes'&&!CloudLikes.ready?.()?'点赞数据加载中 · ':'')+status;retryReviews.hidden=!['stale','failed'].includes(reviewSyncState);retryReviews.disabled=reviewFetchPending}
+function updateSortNotice(){let status=reviewSyncState==='loading'&&reviewPreviews.size?'评价正在更新':reviewSyncState==='updating'?'评价正在更新':reviewSyncState==='stale'?'评价或目录暂未更新':reviewSyncState==='failed'?reviewPreviews.size?'评价暂未更新':'评价暂时无法加载，正在重试':' ';sortNotice.textContent=(sortOrder.value==='rating'&&reviewReady?'未评分靠后 · ':'')+(sortOrder.value==='likes'&&!CloudLikes.ready?.()?'点赞数据加载中 · ':'')+status;retryReviews.hidden=!['stale','failed'].includes(reviewSyncState);retryReviews.disabled=reviewFetchPending}
 
 function rebuildScores(){
   reviewById.clear();
@@ -154,7 +154,7 @@ async function loadCatalog(){
   if(r.status===304&&catalogLoaded){catalogStatus.textContent='';return}
   if(!r.ok)throw Error('HTTP '+r.status);const data=await r.json();catalogFetched=true;
   if(!Array.isArray(data.items)||!data.generated)throw Error('invalid catalog');
-  if(catalogVersion&&data.generated<catalogVersion){catalogStatus.textContent='服务器数据较旧，显示上次同步的内容。';return}
+  if(catalogVersion&&data.generated<catalogVersion){catalogStatus.textContent='目录暂未更新，显示已有内容。';return}
   catalogETag=r.headers.get('etag');if(data.generated===catalogVersion&&!catalogPartial){catalogStatus.textContent='';return}
   applyCatalog(data.items,data.generated);cacheWrite('catalog',all,catalogVersion);
   catalogStatus.textContent='';
