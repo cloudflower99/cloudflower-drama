@@ -12,6 +12,8 @@ try:
     if cache.get('version') != 3: cache={'images':cache.get('images',{})}
 except (ValueError,OSError): cache={}
 page_cache=cache.get('pages',{}); image_cache=cache.get('images',{})
+raw_drama_names=cache.get('drama_names',{})
+drama_names={k:v for k,v in raw_drama_names.items() if isinstance(k,str) and isinstance(v,dict)} if isinstance(raw_drama_names,dict) else {}
 raw_drama_ids=cache.get('drama_ids',{})
 drama_ids={k:v for k,v in raw_drama_ids.items() if isinstance(k,str) and type(v) is int and v>0} if isinstance(raw_drama_ids,dict) else {}
 
@@ -146,13 +148,13 @@ def drama_post(path, body):
 def register_items(items):
     try:
         body=[{'block_id':x['_block_id'],'title':x['title'],'title_norm':title_normalized(x['title']),'has_progress':has_progress(x['title']),'date':x['date'],'desc_sig':normalized(x.get('description',''))[:40],'option':None} for x in sorted(items,key=lambda v:(v['date'],v.get('added_at',''),v['_block_id']))]
-        result=drama_post('',body); ids={x['block_id']:x['id'] for x in result['entries']}; dramas=result['dramas']; options=result['options']
+        result=drama_post('',body); ids={x['block_id']:x['id'] for x in result['entries']}; names={x['block_id']:{k:x[k] for k in ('title_zh','title_en') if isinstance(x.get(k),str) and x[k]} for x in result['entries']}; dramas=result['dramas']; options=result['options']
         if len(ids)!=len(items) or any(x['_block_id'] not in ids or type(ids[x['_block_id']]) is not int or ids[x['_block_id']]<1 for x in items) or not isinstance(dramas,list) or not isinstance(options,list):raise ValueError('invalid registry result')
         known={d['id'] for d in dramas if not d.get('merged_into')}
         if not set(ids.values())<=known:raise ValueError('invalid registry groups')
         print('编号统计：',json.dumps(result.get('stats',{}),ensure_ascii=False),flush=True)
         print('需人工确认：',json.dumps(result.get('needs_review',[]),ensure_ascii=False),flush=True)
-        return ids,dramas,options
+        return ids,dramas,options,names
     except Exception as e:
         print('警告：登记不可用，保持原目录：',('HTTP '+str(e.code)) if isinstance(e,urllib.error.HTTPError) else type(e).__name__,flush=True);return None
 
@@ -291,8 +293,8 @@ ids=None
 using_cached_ids=False
 if registration:
     try:
-        ids,dramas,stored_options=registration
-        drama_ids.update(ids)
+        ids,dramas,stored_options,names=registration
+        drama_ids.update(ids); drama_names.update(names)
         sync_review_options(items,ids,dramas,stored_options)
     except Exception as e:
         print('警告：选项登记不可用，保持原目录：',('HTTP '+str(e.code)) if isinstance(e,urllib.error.HTTPError) else type(e).__name__,flush=True)
@@ -312,8 +314,11 @@ else:
     output=items
     use_cached_drama_ids(items,drama_ids)
     using_cached_ids=True
+for x in output:
+    x.pop('title_zh',None); x.pop('title_en',None)
+    x.update({k:v for k,v in drama_names.get(x.get('_block_id'),{}).items() if k in ('title_zh','title_en') and isinstance(v,str) and v})
 if len(output)<350:raise SystemExit('Too few shows after deduplication; refusing to publish incomplete catalog.')
 output=[{k:v for k,v in x.items() if k!='_block_id' and (ids is not None or using_cached_ids or k!='id')} for x in output]
 (out/'data.json').write_text(json.dumps({'generated':now.isoformat(),'items':output},ensure_ascii=False),encoding='utf-8')
-tmp=cache_file.with_suffix('.tmp'); tmp.write_text(json.dumps({'version':3,'pages':updated_pages,'images':image_cache,'home_groups':updated_home,'drama_ids':drama_ids},ensure_ascii=False),encoding='utf-8');tmp.replace(cache_file)
+tmp=cache_file.with_suffix('.tmp'); tmp.write_text(json.dumps({'version':3,'pages':updated_pages,'images':image_cache,'home_groups':updated_home,'drama_ids':drama_ids,'drama_names':drama_names},ensure_ascii=False),encoding='utf-8');tmp.replace(cache_file)
 print('Built',len(output),'shows; source entries',len(items))
