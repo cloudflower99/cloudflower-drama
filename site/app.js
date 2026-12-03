@@ -43,9 +43,30 @@ const retryReviews=element('button','inline-retry','重试评价');retryReviews.
 dateFilter.after(sortLabel,sortOrder,sortNotice,retryReviews);
 const tagSelect=document.createElement('select'),tagLabel=document.createElement('label');tagSelect.id='tag-filter';tagSelect.setAttribute('aria-label','按标签筛选');tagSelect.innerHTML='<option value="">全部标签</option>';tagLabel.htmlFor='tag-filter';tagLabel.textContent='剧集标签';sortNotice.after(tagLabel,tagSelect);let tagsById=new Map(),tagsReady=false;
 function tagList(x){return x.id?tagsById.get(x.id)||[]:[]}
-async function refreshTags(){try{let r=await fetch('https://api.cloudofflower.ccwu.cc/tags?by=id');if(!r.ok)throw Error();let data=await r.json();if(!Array.isArray(data.options)||!Array.isArray(data.tags))throw Error();let chosen=tagSelect.value;tagSelect.replaceChildren(new Option('全部标签',''));for(const t of data.options)tagSelect.add(new Option(t,t));if(data.options.includes(chosen))tagSelect.value=chosen;let map=new Map();for(const t of data.tags){if(!t.id)continue;let list=map.get(t.id);if(!list){list=[];map.set(t.id,list)}let e=list.find(v=>v.tag===t.tag);if(e)e.count+=t.count;else list.push({tag:t.tag,count:t.count})}tagsById=map;tagsReady=true;tagSelect.disabled=false;tagSelect.title='标签筛选会查找全部日期';if(all.length)scheduleFilter()}catch{if(!tagsReady){tagSelect.disabled=true;tagSelect.title='标签暂时无法加载';}}}
+async function refreshTags(){try{let r=await fetch('https://api.cloudofflower.ccwu.cc/tags?by=id');if(!r.ok)throw Error();let data=await r.json();if(!Array.isArray(data.options)||!Array.isArray(data.tags))throw Error();let chosen=tagSelect.value;tagSelect.replaceChildren(new Option('全部标签',''));for(const t of data.options)tagSelect.add(new Option(t,t));if(data.options.includes(chosen))tagSelect.value=chosen;let map=new Map();for(const t of data.tags){if(!t.id)continue;let list=map.get(t.id);if(!list){list=[];map.set(t.id,list)}let e=list.find(v=>v.tag===t.tag);if(e){e.count+=t.count;e.selected=e.selected||!!t.selected}else list.push({tag:t.tag,count:t.count,selected:!!t.selected})}tagsById=map;tagsReady=true;tagSelect.disabled=false;tagSelect.title='标签筛选会查找全部日期';if(all.length)scheduleFilter()}catch{if(!tagsReady){tagSelect.disabled=true;tagSelect.title='标签暂时无法加载';}}}
 tagSelect.addEventListener('change',()=>filter());refreshTags();setInterval(()=>{if(!document.hidden)refreshTags()},300000);
-function makeTags(list){let wrap=element('div','card-tags');wrap.setAttribute('aria-label','观众选择的剧集标签');for(const tag of [...list].sort((a,b)=>b.count-a.count||a.tag.localeCompare(b.tag)).slice(0,8)){let chip=element('span','drama-tag',tag.tag+' · '+tag.count);chip.setAttribute('aria-label',tag.tag+'，'+tag.count+' 次选择');wrap.append(chip)}return wrap}
+const CARD_TAGS=4;
+function makeTags(list,x){
+ const wrap=element('div','card-tags');wrap.setAttribute('aria-label','观众选择的剧集标签，点击可选择或取消');
+ const sorted=list.filter(t=>t.count>0||t.selected).sort((a,b)=>b.count-a.count||a.tag.localeCompare(b.tag));
+ for(const tag of sorted.slice(0,CARD_TAGS)){
+  const chip=element('button','drama-tag');chip.type='button';
+  const paint=()=>{chip.textContent=tag.tag+' · '+tag.count;chip.setAttribute('aria-pressed',String(!!tag.selected));chip.title=tag.selected?'已选择，再点一次取消':'点击选择这个标签';chip.setAttribute('aria-label',tag.tag+'，'+tag.count+' 次选择'+(tag.selected?'，你已选择':''))};
+  paint();
+  chip.addEventListener('click',async()=>{
+   if(chip.disabled)return;chip.disabled=true;
+   try{
+    const r=await fetch('https://api.cloudofflower.ccwu.cc/tags',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:x.id,tag:tag.tag,selected:!tag.selected})});
+    const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||'操作失败，请稍后再试');
+    tag.count=Number(data.count)||0;tag.selected=!!data.selected;paint();
+   }catch(err){chip.textContent=err.message||'操作失败，请稍后再试';setTimeout(paint,2500)}
+   finally{chip.disabled=false}
+  });
+  wrap.append(chip);
+ }
+ if(sorted.length>CARD_TAGS){const rest=element('span','tag-more','+'+(sorted.length-CARD_TAGS));rest.title='还有 '+(sorted.length-CARD_TAGS)+' 个标签，进入详情页查看';wrap.append(rest)}
+ return wrap;
+}
 
 function updateSortNotice(){let status=reviewSyncState==='loading'&&reviewPreviews.size?'评价为快照，正在更新':reviewSyncState==='updating'?'评价为缓存，正在更新':reviewSyncState==='stale'?'评价或剧集列表更新暂不可用':reviewSyncState==='failed'?reviewPreviews.size?'评价快照，更新暂不可用':'评价暂时无法加载，正在重试':' ';sortNotice.textContent=(sortOrder.value==='rating'&&reviewReady?'未评分靠后 · ':'')+(sortOrder.value==='likes'&&!CloudLikes.ready?.()?'点赞数据加载中 · ':'')+status;retryReviews.hidden=!['stale','failed'].includes(reviewSyncState);retryReviews.disabled=reviewFetchPending}
 
@@ -96,7 +117,7 @@ function append(){
   if(x.image){const img=document.createElement('img');img.alt=x.title+' 海报';img.loading=shown===0&&cardIndex<2?'eager':'lazy';img.decoding='async';img.addEventListener('load',()=>cover.classList.toggle('portrait',img.naturalHeight>img.naturalWidth));if(shown===0&&cardIndex===0)img.fetchPriority='high';let fallback=!!x.thumbnail&&x.thumbnail!==x.image;img.addEventListener('error',()=>{if(fallback){fallback=false;img.src=x.image}else{img.remove();cover.append(element('span','poster-empty','☁ 暂无海报'))}});img.src=x.thumbnail||x.image;cover.append(img)}else cover.append(element('span','poster-empty','☁ 暂无海报'));
   posterLink.append(cover);card.append(posterLink);
   const body=element('div','cardbody'),heading=element('h3'),titleLink=element('a','drama-title-link');titleLink.href=url;titleLink.setAttribute('aria-label',x.title+' 的全部评价');titleLink.title=x.title;const [mainTitle,englishTitle]=splitTitle(x.title);titleLink.append(element('span','title-main',mainTitle),element('span','title-en',englishTitle));heading.append(titleLink);body.append(element('p','date',x.date||'日期未注明'),heading);
-  const tags=tagList(x);if(tags.length)body.append(makeTags(tags));
+  const tags=tagList(x);if(tags.length)body.append(makeTags(tags,x));
   body.append(element('p','card-summary',(x.description||'暂无简介').replace(/\s+/g,' ').trim()));
   const stats=element('div','card-stats');stats.append(CloudLikes.button('drama',likeTarget(x)));
   if(review){const score=review.average?`★ ${review.average} / 5 · ${review.count} 条评分`:'☆ 暂无评分';stats.append(element('p','rating rating-live',score))}body.append(stats);

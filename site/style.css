@@ -260,3 +260,8 @@ body #grid .cover img,body #grid .cover.portrait img,body #grid[data-view="list"
  body #grid[data-view="list"] .cardbody>.card-links{grid-row:6}
  body #grid[data-view="list"] .cardbody>.card-reviews,body #grid[data-view="list"] .cardbody>.review-empty{grid-row:7}
 }
+
+/* Show full titles and tags while retaining row-aligned subgrids. */
+body #grid .title-main,body #grid .title-en{display:block;height:auto;overflow:visible;white-space:normal;-webkit-line-clamp:unset;overflow-wrap:anywhere}
+body #grid .drama-tag{max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-word}
+body #grid .card-tags{max-height:none;overflow:visible}
