@@ -57,10 +57,6 @@
     let dailyDramas = [];
     let reportDate = '';
 
-    function normalize(value) {
-      return (value || '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
-    }
-    
     function renderStars(rating) {
       const num = Number(rating) || 0;
       if (!num) return '暂无评分';
@@ -70,86 +66,49 @@
       return '★'.repeat(whole) + (half ? '☆' : '') + '☆'.repeat(empty) + ' ' + num.toFixed(1);
     }
 
-    function build(dataRes, reviewsRes, optionsRes) {
-        {
-        const items = dataRes.items || [];
-        if (!items.length) throw new Error('没有剧集数据');
-        
-        // Find latest date
-        let maxDate = '';
-        for (const item of items) {
-          if (item.date && item.date > maxDate) maxDate = item.date;
-        }
-        reportDate = maxDate;
-        titleEl.textContent = `🌸 今日更新 ${reportDate}`;
-        
-        const todaysItems = items.filter(x => x.date === reportDate);
-        
-        // Map reviews
-        const options = optionsRes.options || [];
-        const reviews = reviewsRes.reviews || [];
-        
-        const nameIndex = new Map();
-        for (const opt of options) {
-          const normOpt = normalize(opt);
-          if (!nameIndex.has(normOpt)) nameIndex.set(normOpt, []);
-          nameIndex.get(normOpt).push(opt);
-        }
-        
-        const reviewGroups = new Map();
-        for (const r of reviews) {
-          if (!r.drama) continue;
-          if (!reviewGroups.has(r.drama)) reviewGroups.set(r.drama, []);
-          reviewGroups.get(r.drama).push(r);
-        }
-        
-        dailyDramas = todaysItems.map(item => {
-          const normTitle = normalize(item.title);
-          const matches = nameIndex.get(normTitle) || [];
-          let itemReviews = [];
-          if (matches.length === 1) {
-            itemReviews = reviewGroups.get(matches[0]) || [];
-          }
-          
-          const validRatings = itemReviews.filter(r => typeof r.rating === 'number' && r.rating > 0).map(r => r.rating);
-          const avg = validRatings.length ? validRatings.reduce((a, b) => a + b, 0) / validRatings.length : 0;
-          
-          // Get top 3 reviews (with text), sort by rating desc, then time desc
-          const textReviews = itemReviews.filter(r => r.content && r.content.trim()).sort((a, b) => {
-            if ((b.rating || 0) !== (a.rating || 0)) return (b.rating || 0) - (a.rating || 0);
-            return new Date(b.time || 0) - new Date(a.time || 0);
-          }).slice(0, 3);
-          
-          return {
-            title: item.title,
-            avgRating: avg,
-            ratingCount: validRatings.length,
-            reviews: textReviews
-          };
-        });
-        
-        // Sort by avgRating desc
-        dailyDramas.sort((a, b) => b.avgRating - a.avgRating || b.ratingCount - a.ratingCount || a.title.localeCompare(b.title));
-        
-        renderDOM();
-        btnGenerate.disabled = false;
-        }
+    const dramaUrl = x => 'drama.html?' + new URLSearchParams(x.id ? {id: String(x.id)} : {title: x.title}).toString();
+
+    function build(dataRes, summaryRes) {
+      const items = dataRes.items || [];
+      if (!items.length) throw new Error('没有剧集数据');
+      if (!Array.isArray(summaryRes.dramas)) throw new Error('评价摘要无效');
+
+      let maxDate = '';
+      for (const item of items) if (item.date && item.date > maxDate) maxDate = item.date;
+      reportDate = maxDate;
+      titleEl.textContent = `🌸 今日更新 ${reportDate}`;
+      const reviewById = new Map(summaryRes.dramas.map(s => [s.id, s]));
+      dailyDramas = items.filter(x => x.date === reportDate).map(item => {
+        const summary = item.id ? reviewById.get(item.id) : null;
+        const count = summary?.count || 0;
+        return {
+          id: item.id,
+          title: item.title,
+          avgRating: count ? summary.sum / count : 0,
+          ratingCount: count,
+          reviews: summary?.reviews || []
+        };
+      });
+      dailyDramas.sort((a, b) => b.avgRating - a.avgRating || b.ratingCount - a.ratingCount || a.title.localeCompare(b.title));
+      renderDOM();
+      btnGenerate.disabled = false;
     }
 
-    const J = (u) => fetch(u).then(r => r.json());
+    const J = u => fetch(u).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
     async function init() {
-      let cached = null;
-      try { cached = JSON.parse(localStorage.getItem('daily-cache') || 'null'); } catch {}
-      if (cached) { try { build(cached[0], cached[1], cached[2]); } catch {} }
+      let cached = null, cacheLoaded = false;
+      try { cached = JSON.parse(localStorage.getItem('daily-cache-id') || 'null'); } catch {}
+      if (cached) { try { build(cached[0], cached[1]); cacheLoaded = true; } catch {} }
       try {
-        const res = await Promise.all([J('data.json'), J('https://api.cloudofflower.ccwu.cc/reviews'), J('https://api.cloudofflower.ccwu.cc/options')]);
+        const res = await Promise.all([J('data.json'), J('https://api.cloudofflower.ccwu.cc/summary?by=id')]);
         build(...res);
         try {
-          const slim = [{items: res[0].items.filter(x => x.date === reportDate)}, res[1], res[2]];
-          localStorage.setItem('daily-cache', JSON.stringify(slim));
+          const items = res[0].items.filter(x => x.date === reportDate);
+          const ids = new Set(items.map(x => x.id).filter(Boolean));
+          localStorage.setItem('daily-cache-id', JSON.stringify([{items}, {dramas: res[1].dramas.filter(x => ids.has(x.id))}]));
         } catch {}
       } catch (err) {
-        if (!cached) content.innerHTML = `<p class="empty-msg">加载失败：${err.message}</p>`;
+        if (!cacheLoaded) content.textContent = '加载失败：' + err.message;
       }
     }
 
@@ -168,8 +127,17 @@
         
         const header = document.createElement('div');
         header.className = 'daily-item-header';
-        header.innerHTML = `<h2 class="daily-item-title"><span class="rank r${n}">${n}</span>${d.title}</h2>
-                            <div class="daily-item-rating">${renderStars(d.avgRating)}${d.ratingCount ? ` (${d.ratingCount}评)` : ''}</div>`;
+        const heading = document.createElement('h2');
+        heading.className = 'daily-item-title';
+        const rank = document.createElement('span');
+        rank.className = 'rank r' + n; rank.textContent = n;
+        const link = document.createElement('a');
+        link.href = dramaUrl(d); link.textContent = d.title;
+        heading.append(rank, link);
+        const rating = document.createElement('div');
+        rating.className = 'daily-item-rating';
+        rating.textContent = renderStars(d.avgRating) + (d.ratingCount ? ` (${d.ratingCount}评)` : '');
+        header.append(heading, rating);
         wrap.appendChild(header);
         
         const revList = document.createElement('div');
@@ -178,8 +146,11 @@
           for (const r of d.reviews) {
             const rev = document.createElement('div');
             rev.className = 'daily-review';
-            rev.innerHTML = `<div class="daily-review-meta"><span>${r.author || '匿名观众'}</span><span style="color:#bd964a">${renderStars(r.rating)}</span></div>
-                             <div>${r.content}</div>`;
+            const meta = document.createElement('div'); meta.className = 'daily-review-meta';
+            const author = document.createElement('span'); author.textContent = r.author || '匿名观众';
+            const stars = document.createElement('span'); stars.style.color = '#bd964a'; stars.textContent = renderStars(r.rating);
+            const body = document.createElement('div'); body.textContent = r.content;
+            meta.append(author, stars); rev.append(meta, body);
             revList.appendChild(rev);
           }
         } else {
