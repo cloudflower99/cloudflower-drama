@@ -12,6 +12,18 @@ try:
     if cache.get('version') != 3: cache={'images':cache.get('images',{})}
 except (ValueError,OSError): cache={}
 page_cache=cache.get('pages',{}); image_cache=cache.get('images',{})
+raw_drama_ids=cache.get('drama_ids',{})
+drama_ids={k:v for k,v in raw_drama_ids.items() if isinstance(k,str) and type(v) is int and v>0} if isinstance(raw_drama_ids,dict) else {}
+
+def use_cached_drama_ids(items, known):
+    missing=0
+    for item in items:
+        item.pop('id',None)
+        value=known.get(item.get('_block_id'))
+        if type(value) is int and value>0: item['id']=value
+        else: missing+=1
+    print('警告：登记或选项同步不可用，使用缓存编号；未获得编号',missing,'条',flush=True)
+
 headers={'Authorization':'Bearer '+TOKEN,'Notion-Version':'2022-06-28'}
 last=0
 
@@ -276,9 +288,11 @@ if len(items)<350: raise SystemExit('Too few shows; refusing to publish incomple
 items.sort(key=lambda x:(x['date'],x.get('added_at','')),reverse=True)
 registration=register_items(items)
 ids=None
+using_cached_ids=False
 if registration:
     try:
         ids,dramas,stored_options=registration
+        drama_ids.update(ids)
         sync_review_options(items,ids,dramas,stored_options)
     except Exception as e:
         print('警告：选项登记不可用，保持原目录：',('HTTP '+str(e.code)) if isinstance(e,urllib.error.HTTPError) else type(e).__name__,flush=True)
@@ -294,9 +308,12 @@ if ids is not None:
             else: kept[x['id']]=x;output.append(x)
     else:
         output=items
-else:output=items
+else:
+    output=items
+    use_cached_drama_ids(items,drama_ids)
+    using_cached_ids=True
 if len(output)<350:raise SystemExit('Too few shows after deduplication; refusing to publish incomplete catalog.')
-output=[{k:v for k,v in x.items() if k!='_block_id' and (ids is not None or k!='id')} for x in output]
+output=[{k:v for k,v in x.items() if k!='_block_id' and (ids is not None or using_cached_ids or k!='id')} for x in output]
 (out/'data.json').write_text(json.dumps({'generated':now.isoformat(),'items':output},ensure_ascii=False),encoding='utf-8')
-tmp=cache_file.with_suffix('.tmp'); tmp.write_text(json.dumps({'version':3,'pages':updated_pages,'images':image_cache,'home_groups':updated_home},ensure_ascii=False),encoding='utf-8');tmp.replace(cache_file)
+tmp=cache_file.with_suffix('.tmp'); tmp.write_text(json.dumps({'version':3,'pages':updated_pages,'images':image_cache,'home_groups':updated_home,'drama_ids':drama_ids},ensure_ascii=False),encoding='utf-8');tmp.replace(cache_file)
 print('Built',len(output),'shows; source entries',len(items))
