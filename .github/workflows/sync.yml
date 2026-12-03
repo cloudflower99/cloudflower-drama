@@ -145,7 +145,7 @@ jobs:
                   if boundary:
                       cut = last + boundary.start()
                       main, english = title[:cut].strip(), title[cut:].strip()
-              href = 'drama.html?' + urlencode({'title': title})
+              href = 'drama.html?' + urlencode({'id': x['id']} if x.get('id') else {'title': title})
               image = str(x.get('thumbnail') or x.get('image') or '')
               image_scheme = scheme(image)
               if image and (image_scheme == 'https' or (not image_scheme and not image.startswith('//'))):
@@ -159,7 +159,7 @@ jobs:
               review = previews.get(title)
               review_html = stats_html = ''
               if review:
-                  review_url = 'drama.html?' + urlencode({'title': title, 'drama': review['option']})
+                  review_url = href
                   score = ('★ ' + review['average'] + ' / 5 · ' + str(review['count']) + ' 条评分') if review['average'] else '☆ 暂无评分'
                   stats_html = '<div class="card-stats"><p class="rating rating-live">' + esc(score) + '</p></div>'
                   snippets = []
