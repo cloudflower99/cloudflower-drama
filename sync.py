@@ -1,4 +1,4 @@
-import os, json, time, re, pathlib, urllib.request, urllib.error, urllib.parse, shutil, datetime, unicodedata
+import os, json, time, re, pathlib, urllib.request, urllib.error, urllib.parse, http.client, shutil, datetime, unicodedata
 TOKEN=os.environ.get('NOTION_TOKEN')
 if not TOKEN: raise SystemExit('Missing NOTION_TOKEN repository secret')
 ROOT='41a26fd4d86d80e5ac94e79d297e626a'
@@ -38,7 +38,7 @@ def request(url, headers=None, method='GET', data=None):
             last=time.monotonic()
         try:
             with urllib.request.urlopen(urllib.request.Request(url,headers=headers or {},method=method,data=data),timeout=45) as r: return r.read(),r.headers
-        except (urllib.error.HTTPError,urllib.error.URLError,TimeoutError) as e:
+        except (urllib.error.HTTPError,urllib.error.URLError,TimeoutError,ConnectionError,http.client.HTTPException) as e:
             delay=min(2**attempt,30)
             if isinstance(e,urllib.error.HTTPError):
                 if e.code not in (429,529,500,502,503,504): raise
