@@ -14,7 +14,7 @@ function autoView(){if(!savedView)setView(mobileView.matches?'list':'grid')}
 viewList.addEventListener('click',()=>setView('list',true));viewGrid.addEventListener('click',()=>setView('grid',true));if(mobileView.addEventListener)mobileView.addEventListener('change',autoView);else if(mobileView.addListener)mobileView.addListener(autoView);setView(savedView||(mobileView.matches?'list':'grid'));
 
 let dateManuallySelected=false,catalogLoaded=false,catalogVersion=null,catalogPending=false,catalogETag=null,catalogFetched=false;
-let reviewRows=[],optionNames=[],reviewByTitle=new Map(),reviewReady=false,optionsReady=false,hasReviewData=false,reviewFetchPending=false,optionsFetched=false,reviewSyncState='loading',reviewRevision=null,optionsLastFetch=0;
+let reviewRows=[],reviewById=new Map(),reviewReady=false,hasReviewData=false,reviewFetchPending=false,reviewSyncState='loading',reviewRevision=null;
 // Keep the last successful public snapshot for offline fallback. Its revision
 // travels with the snapshot so quota failures cannot mark old data as current.
 const cacheObject=key=>{try{const x=JSON.parse(localStorage.getItem('cloudflower-'+key+'-v1'));return x&&Number.isFinite(x.at)&&x.at<=Date.now()+60000&&Array.isArray(x.value)?x:null}catch{return null}};
@@ -28,69 +28,54 @@ async function readJSON(path){
   finally{clearTimeout(timer)}
  }
 }
-const savedReviewObject=cacheObject('summary');reviewRevision=savedReviewObject?.revision??null;
-const savedOptions=cacheRead('options'),savedReviews=savedReviewObject?.value||null;
-if(savedOptions){optionNames=savedOptions;optionsReady=true}if(savedReviews){reviewRows=savedReviews;hasReviewData=true;if(optionsReady){reviewReady=true;reviewSyncState='updating'}}
+const savedReviewObject=cacheObject('summary-id');reviewRevision=savedReviewObject?.revision??null;
+if(savedReviewObject){reviewRows=savedReviewObject.value;hasReviewData=true;reviewReady=true;reviewSyncState='updating'}
 let reviewPreviews=new Map();try{const data=JSON.parse(document.querySelector('#review-bootstrap')?.textContent||'{}');if(data&&typeof data==='object'&&!Array.isArray(data))reviewPreviews=new Map(Object.entries(data))}catch{}
+// 有编号的剧按编号取数据；没有编号的（登记暂时失败时）只按剧名显示基本信息。
+const likeTarget=x=>x.id?'#'+x.id:x.title;
+const emptyReview={reviews:[],hasReviews:false,count:0,score:null,average:null};
+function reviewFor(x){if(reviewReady)return x.id?reviewById.get(x.id)||emptyReview:null;return reviewPreviews.get(x.title)||null}
 
 const sortLabel=document.createElement('label');sortLabel.htmlFor='sort-order';sortLabel.innerHTML='<svg class="filter-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v15m-3-3 3 3 3-3M17 20V5m-3 3 3-3 3 3"/></svg>排序方式';
 const sortOrder=document.createElement('select');sortOrder.id='sort-order';sortOrder.innerHTML='<option value="newest">最新更新</option><option value="rating">评分从高到低</option><option value="likes">点赞从高到低</option>';
 const sortNotice=document.createElement('span');sortNotice.setAttribute('role','status');
 const retryReviews=element('button','inline-retry','重试评价');retryReviews.type='button';retryReviews.hidden=true;retryReviews.addEventListener('click',refreshReviews);
 dateFilter.after(sortLabel,sortOrder,sortNotice,retryReviews);
-const tagSelect=document.createElement('select'),tagLabel=document.createElement('label');tagSelect.id='tag-filter';tagSelect.setAttribute('aria-label','按标签筛选');tagSelect.innerHTML='<option value="">全部标签</option>';tagLabel.htmlFor='tag-filter';tagLabel.textContent='剧集标签';sortNotice.after(tagLabel,tagSelect);let tagsByDrama=new Map(),tagsReady=false;
-function tagList(title,review){return tagsByDrama.get(review?.option||title)||[]}
-async function refreshTags(){try{let r=await fetch('https://api.cloudofflower.ccwu.cc/tags');if(!r.ok)throw Error();let data=await r.json();if(!Array.isArray(data.options)||!Array.isArray(data.tags))throw Error();let chosen=tagSelect.value;tagSelect.replaceChildren(new Option('全部标签',''));for(const t of data.options)tagSelect.add(new Option(t,t));if(data.options.includes(chosen))tagSelect.value=chosen;let map=new Map();for(const t of data.tags){if(!map.has(t.drama))map.set(t.drama,[]);map.get(t.drama).push(t)}tagsByDrama=map;tagsReady=true;tagSelect.disabled=false;tagSelect.title='标签筛选会查找全部日期';if(all.length)scheduleFilter()}catch{if(!tagsReady){tagSelect.disabled=true;tagSelect.title='标签暂时无法加载';}}}
+const tagSelect=document.createElement('select'),tagLabel=document.createElement('label');tagSelect.id='tag-filter';tagSelect.setAttribute('aria-label','按标签筛选');tagSelect.innerHTML='<option value="">全部标签</option>';tagLabel.htmlFor='tag-filter';tagLabel.textContent='剧集标签';sortNotice.after(tagLabel,tagSelect);let tagsById=new Map(),tagsReady=false;
+function tagList(x){return x.id?tagsById.get(x.id)||[]:[]}
+async function refreshTags(){try{let r=await fetch('https://api.cloudofflower.ccwu.cc/tags?by=id');if(!r.ok)throw Error();let data=await r.json();if(!Array.isArray(data.options)||!Array.isArray(data.tags))throw Error();let chosen=tagSelect.value;tagSelect.replaceChildren(new Option('全部标签',''));for(const t of data.options)tagSelect.add(new Option(t,t));if(data.options.includes(chosen))tagSelect.value=chosen;let map=new Map();for(const t of data.tags){if(!t.id)continue;let list=map.get(t.id);if(!list){list=[];map.set(t.id,list)}let e=list.find(v=>v.tag===t.tag);if(e)e.count+=t.count;else list.push({tag:t.tag,count:t.count})}tagsById=map;tagsReady=true;tagSelect.disabled=false;tagSelect.title='标签筛选会查找全部日期';if(all.length)scheduleFilter()}catch{if(!tagsReady){tagSelect.disabled=true;tagSelect.title='标签暂时无法加载';}}}
 tagSelect.addEventListener('change',()=>filter());refreshTags();setInterval(()=>{if(!document.hidden)refreshTags()},300000);
 function makeTags(list){let wrap=element('div','card-tags');wrap.setAttribute('aria-label','观众选择的剧集标签');for(const tag of [...list].sort((a,b)=>b.count-a.count||a.tag.localeCompare(b.tag)).slice(0,8)){let chip=element('span','drama-tag',tag.tag+' · '+tag.count);chip.setAttribute('aria-label',tag.tag+'，'+tag.count+' 次选择');wrap.append(chip)}return wrap}
 
 function updateSortNotice(){let status=reviewSyncState==='loading'&&reviewPreviews.size?'评价为快照，正在更新':reviewSyncState==='updating'?'评价为缓存，正在更新':reviewSyncState==='stale'?'评价或剧集列表更新暂不可用':reviewSyncState==='failed'?reviewPreviews.size?'评价快照，更新暂不可用':'评价暂时无法加载，正在重试':' ';sortNotice.textContent=(sortOrder.value==='rating'&&reviewReady?'未评分靠后 · ':'')+(sortOrder.value==='likes'&&!CloudLikes.ready?.()?'点赞数据加载中 · ':'')+status;retryReviews.hidden=!['stale','failed'].includes(reviewSyncState);retryReviews.disabled=reviewFetchPending}
 
-const norm=x=>(x||'').normalize('NFKC').toLocaleLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');
 function rebuildScores(){
-  const titles=all.map(x=>x.title), ts=titles.map(norm), opts=optionNames.map(norm), grouped=new Map(), exact=new Map(), prefixes=new Map();
-  for(const s of reviewRows)grouped.set(s.drama,s);
-  // Compute prefix uniqueness once per option, not repeatedly for every title.
-  for(let j=0;j<opts.length;j++){
-    const v=opts[j];if(!exact.has(v))exact.set(v,[]);exact.get(v).push(j);
-    if(v.length<4)continue;
-    let match=-1,count=0;for(let i=0;i<ts.length;i++)if(ts[i].startsWith(v)){match=i;if(++count>1)break}
-    if(count!==1)continue;
-    let optionCount=0;for(const o of opts)if(o.startsWith(v)&&++optionCount>1)break;
-    if(optionCount===1){if(!prefixes.has(match))prefixes.set(match,[]);prefixes.get(match).push(j)}
-  }
-  reviewByTitle.clear();
-  for(let i=0;i<titles.length;i++){
-    const direct=exact.get(ts[i])||[],possible=direct.length?direct:(prefixes.get(i)||[]);
-    if(possible.length!==1)continue;
-    const option=optionNames[possible[0]],s=grouped.get(option),score=s&&s.count?s.sum/s.count:null;
-    reviewByTitle.set(titles[i],{option,reviews:s?.reviews||[],hasReviews:!!s?.total,count:s?.count||0,score,average:score==null?null:score.toFixed(1)});
-  }
+  reviewById.clear();
+  for(const s of reviewRows){const score=s.count?s.sum/s.count:null;reviewById.set(s.id,{reviews:s.reviews||[],hasReviews:!!s.total,count:s.count||0,score,average:score==null?null:score.toFixed(1)})}
 }
 async function refreshReviews(){
   if(reviewFetchPending)return;reviewFetchPending=true;retryReviews.disabled=true;
-  const get=readJSON,previousState=reviewSyncState;let changed=false;
+  const previousState=reviewSyncState;let changed=false;
   try{
-    const [opts,version]=await Promise.allSettled([optionsFetched&&Date.now()-optionsLastFetch<60000?Promise.resolve(null):get('options'),get(hasReviewData?'version':'summary')]);
-    if(opts.status==='fulfilled'&&opts.value&&Array.isArray(opts.value.options)){const names=opts.value.options,different=!optionsReady||names.length!==optionNames.length||names.some((v,i)=>v!==optionNames[i]);optionsReady=optionsFetched=true;optionsLastFetch=Date.now();if(different){optionNames=names;cacheWrite('options',optionNames);changed=true}}
-    let state=version.status==='fulfilled'?version.value:null;
-    if(!state||!state.ready||!hasReviewData||reviewRevision!==String(state.revision)){
-      let data=Array.isArray(state?.reviews)?state:await get('summary');if(!Array.isArray(data.reviews))throw Error('reviews');reviewRows=data.reviews;hasReviewData=true;changed=true;
-      reviewRevision=data.ready?String(data.revision):null;cacheWrite('summary',reviewRows,reviewRevision);
+    let state=await readJSON(hasReviewData?'version':'summary?by=id');
+    if(!state.ready||!hasReviewData||reviewRevision!==String(state.revision)){
+      let data=Array.isArray(state.dramas)?state:await readJSON('summary?by=id');if(!Array.isArray(data.dramas))throw Error('summary');
+      reviewRows=data.dramas;hasReviewData=true;changed=true;
+      reviewRevision=data.ready?String(data.revision):null;cacheWrite('summary-id',reviewRows,reviewRevision);
       state=data;
     }
-    reviewSyncState=state.stale||!state.ready||opts.status==='rejected'?'stale':'fresh';
-    if(optionsReady&&hasReviewData){reviewReady=true;if(changed)rebuildScores()}if(all.length&&(changed||previousState!==reviewSyncState))scheduleFilter();
-  }catch{if(optionsReady&&hasReviewData){reviewReady=true;if(changed)rebuildScores()}reviewSyncState=reviewReady?'stale':'failed';if(all.length&&(changed||previousState!==reviewSyncState))scheduleFilter()}finally{reviewFetchPending=false;updateSortNotice()}
+    reviewSyncState=state.stale||!state.ready?'stale':'fresh';
+    reviewReady=true;if(changed)rebuildScores();if(all.length&&(changed||previousState!==reviewSyncState))scheduleFilter();
+  }catch{if(hasReviewData)reviewReady=true;reviewSyncState=reviewReady?'stale':'failed';if(all.length&&previousState!==reviewSyncState)scheduleFilter()}finally{reviewFetchPending=false;updateSortNotice()}
 }
-updateSortNotice();refreshReviews();setInterval(()=>{if(!document.hidden)refreshReviews()},120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshReviews()});window.addEventListener('online',refreshReviews);
+rebuildScores();updateSortNotice();refreshReviews();setInterval(()=>{if(!document.hidden)refreshReviews()},120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshReviews()});window.addEventListener('online',refreshReviews);
 function element(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e}
 function renderStars(el,value){const n=Number(value);if(!Number.isFinite(n)||n<=0||n>5){el.textContent='未评分';return}const whole=Math.floor(n),half=n%1!==0;el.setAttribute('aria-label',n+' 星，满分 5 星');el.textContent='★'.repeat(whole);if(half){let h=document.createElement('span');h.style.cssText='position:relative;display:inline-block';h.textContent='☆';let f=document.createElement('span');f.setAttribute('aria-hidden','true');f.style.cssText='position:absolute;left:0;top:0;width:50%;overflow:hidden;white-space:nowrap';f.textContent='★';h.append(f);el.append(h)}el.append(document.createTextNode('☆'.repeat(5-Math.ceil(n))))}
-function dramaUrl(title,option){const q=new URLSearchParams({title});if(option)q.set('drama',option);return 'drama.html?'+q.toString()}
-function reviewPanel(data,title){
+function dramaUrl(x){return 'drama.html?'+new URLSearchParams(x.id?{id:String(x.id)}:{title:x.title}).toString()}
+function reviewPanel(data,x){
   const section=element('section','card-reviews');section.setAttribute('aria-label','本剧最新评价');
   const head=element('div','review-head');head.append(element('strong','', '💬 最新短评'));
-  const hasReviews=data.hasReviews??!!data.reviews.length;const link=element('a','review-link',hasReviews?'去评价页 ↗':'写第一条评价 ↗');link.textContent=hasReviews?'查看全部评价 ↗':'写第一条评价 ↗';link.href=dramaUrl(title,data.option);head.append(link);section.append(head);
+  const hasReviews=data.hasReviews??!!data.reviews.length;const link=element('a','review-link',hasReviews?'查看全部评价 ↗':'写第一条评价 ↗');link.href=dramaUrl(x);head.append(link);section.append(head);
   const latest=data.reviews.filter(r=>r.content&&r.content.trim()).slice(0,3);
   if(!latest.length){section.append(element('p','review-empty','还没有短评，欢迎分享你的感受。'));return section}
   for(const r of latest){const row=element('div','review-snippet'),meta=element('div','review-meta');meta.append(element('span','review-author',r.author||'匿名观众'));if(r.rating){const stars=element('span','review-stars');renderStars(stars,r.rating);meta.append(stars)}if(r.time){const time=element('time','review-time');time.dateTime=r.time;time.textContent=new Date(r.time).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});meta.append(time)}const chars=Array.from(r.content.trim());row.append(meta,element('p','review-text',chars.length>120?chars.slice(0,120).join('')+'…':chars.join('')));if(r.id)row.append(CloudLikes.button('review',r.id));section.append(row)}return section
@@ -106,30 +91,30 @@ function splitTitle(title){
 function append(){
  let cardIndex=0;
  for(const x of filtered.slice(shown,shown+size)){
-  const review=reviewByTitle.get(x.title)||(!reviewReady?reviewPreviews.get(x.title):null),url=dramaUrl(x.title,review?.option),card=element('article','card'),posterLink=element('a','poster-link'),cover=element('div','cover');
+  const review=reviewFor(x),url=dramaUrl(x),card=element('article','card'),posterLink=element('a','poster-link'),cover=element('div','cover');
   posterLink.href=url;posterLink.setAttribute('aria-label','查看 '+x.title+' 的详情和评价');
   if(x.image){const img=document.createElement('img');img.alt=x.title+' 海报';img.loading=shown===0&&cardIndex<2?'eager':'lazy';img.decoding='async';img.addEventListener('load',()=>cover.classList.toggle('portrait',img.naturalHeight>img.naturalWidth));if(shown===0&&cardIndex===0)img.fetchPriority='high';let fallback=!!x.thumbnail&&x.thumbnail!==x.image;img.addEventListener('error',()=>{if(fallback){fallback=false;img.src=x.image}else{img.remove();cover.append(element('span','poster-empty','☁ 暂无海报'))}});img.src=x.thumbnail||x.image;cover.append(img)}else cover.append(element('span','poster-empty','☁ 暂无海报'));
   posterLink.append(cover);card.append(posterLink);
   const body=element('div','cardbody'),heading=element('h3'),titleLink=element('a','drama-title-link');titleLink.href=url;titleLink.setAttribute('aria-label',x.title+' 的全部评价');titleLink.title=x.title;const [mainTitle,englishTitle]=splitTitle(x.title);titleLink.append(element('span','title-main',mainTitle),element('span','title-en',englishTitle));heading.append(titleLink);body.append(element('p','date',x.date||'日期未注明'),heading);
-  const tags=tagList(x.title,review);if(tags.length)body.append(makeTags(tags));
+  const tags=tagList(x);if(tags.length)body.append(makeTags(tags));
   body.append(element('p','card-summary',(x.description||'暂无简介').replace(/\s+/g,' ').trim()));
-  const stats=element('div','card-stats');stats.append(CloudLikes.button('drama',x.title));
+  const stats=element('div','card-stats');stats.append(CloudLikes.button('drama',likeTarget(x)));
   if(review){const score=review.average?`★ ${review.average} / 5 · ${review.count} 条评分`:'☆ 暂无评分';stats.append(element('p','rating rating-live',score))}body.append(stats);
   const links=element('div','card-links');for(const [name,raw] of Object.entries(x.links||{})){const group=resourceLink(name,raw);if(group)links.append(group)}if(links.childElementCount)body.append(links);
 
-  if(review)body.append(reviewPanel(review,x.title));else body.append(element('p','review-empty',reviewReady?(optionsFetched?'暂未匹配评价入口':'评价信息更新中…'):reviewSyncState==='failed'?'短评暂时无法加载，请重试。':'短评正在加载…'));
+  if(review)body.append(reviewPanel(review,x));else body.append(element('p','review-empty',reviewReady?'评价信息更新中…':reviewSyncState==='failed'?'短评暂时无法加载，请重试。':'短评正在加载…'));
   card.append(body);grid.append(card);cardIndex++
  }
  shown=Math.min(shown+size,filtered.length);more.hidden=shown>=filtered.length;count.textContent=`${filtered.length} 部剧集`;msg.hidden=filtered.length>0;msg.textContent='没有找到相关剧集，试试其他关键词或日期。'
 }
-function filter(preserve=false){let keep=preserve?shown:0,s=q.value.trim().toLocaleLowerCase(),tag=tagSelect.value;filtered=all.filter(x=>(!s||x.title.toLocaleLowerCase().includes(s))&&(!tag||tagList(x.title,reviewByTitle.get(x.title)||reviewPreviews.get(x.title)).some(t=>t.tag===tag))&&(s||tag||!dateFilter||dateFilter.value==='all'||(x.date||'undated')===dateFilter.value));if(sortOrder.value==='likes'&&CloudLikes.ready?.())filtered.sort((a,b)=>CloudLikes.count('drama',b.title)-CloudLikes.count('drama',a.title));if(sortOrder.value==='rating'&&reviewReady)filtered.sort((a,b)=>{let x=reviewByTitle.get(a.title)?.score,y=reviewByTitle.get(b.title)?.score;return x==null?(y==null?0:1):y==null?-1:y-x});render(keep)}
+function filter(preserve=false){let keep=preserve?shown:0,s=q.value.trim().toLocaleLowerCase(),tag=tagSelect.value;filtered=all.filter(x=>(!s||x.title.toLocaleLowerCase().includes(s))&&(!tag||tagList(x).some(t=>t.tag===tag))&&(s||tag||!dateFilter||dateFilter.value==='all'||(x.date||'undated')===dateFilter.value));if(sortOrder.value==='likes'&&CloudLikes.ready?.())filtered.sort((a,b)=>CloudLikes.count('drama',likeTarget(b))-CloudLikes.count('drama',likeTarget(a)));if(sortOrder.value==='rating'&&reviewReady)filtered.sort((a,b)=>{let x=reviewFor(a)?.score,y=reviewFor(b)?.score;return x==null?(y==null?0:1):y==null?-1:y-x});render(keep)}
 let renderQueued=false;
 function scheduleFilter(){if(renderQueued)return;renderQueued=true;requestAnimationFrame(()=>{renderQueued=false;filter(true)})}
 let searchTimer;const scheduleSearch=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>filter(),120)};document.querySelector('#search-form').addEventListener('submit',e=>{e.preventDefault();clearTimeout(searchTimer);filter()});q.addEventListener('input',e=>{if(!e.isComposing)scheduleSearch()});q.addEventListener('compositionend',scheduleSearch);if(dateFilter)dateFilter.addEventListener('change',()=>{dateManuallySelected=true;q.value='';filter()});more.addEventListener('click',append);sortOrder.addEventListener('change',()=>{updateSortNotice();filter()});document.addEventListener('cloudlikeschange',()=>{updateSortNotice();if(sortOrder.value==='likes'&&all.length)scheduleFilter()});
 const retryCatalog=element('button','inline-retry catalog-retry','重试加载目录');retryCatalog.type='button';retryCatalog.hidden=true;msg.after(retryCatalog);retryCatalog.addEventListener('click',loadCatalog);
 let catalogPartial=false;
 function applyCatalog(items,version,partial=false){
-  const previousDate=dateFilter.value;if(catalogVersion&&catalogVersion!==version)optionsFetched=false;all=items;catalogVersion=version;catalogLoaded=true;catalogPartial=partial;rebuildScores();
+  const previousDate=dateFilter.value;all=items;catalogVersion=version;catalogLoaded=true;catalogPartial=partial;
   if(!partial){
     const dates=[...new Set(all.map(x=>x.date||'undated'))].sort((a,b)=>a==='undated'?1:b==='undated'?-1:b.localeCompare(a));
     dateFilter.replaceChildren();const allDates=element('option','','全部日期');allDates.value='all';dateFilter.append(allDates);
@@ -144,7 +129,6 @@ async function loadCatalog(){
  if(!catalogLoaded){msg.hidden=false;msg.textContent='目录正在加载…'}
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
  try{
-  // Revalidate and vary the URL periodically, avoiding stale browser/CDN copies.
   const r=await fetch('data.json',{cache:'no-cache',signal:controller.signal});
   if(r.status===304&&catalogLoaded){catalogStatus.textContent='';return}
   if(!r.ok)throw Error('HTTP '+r.status);const data=await r.json();catalogFetched=true;
