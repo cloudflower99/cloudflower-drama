@@ -65,6 +65,7 @@ jobs:
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           ADMIN_SYNC_SECRET: ${{ secrets.ADMIN_SYNC_SECRET }}
+          REFRESH_SCOPE: ${{ inputs.refresh_scope }}
         run: python sync_new.py
       - name: Install image optimizer
         run: python -m pip install Pillow==11.3.0

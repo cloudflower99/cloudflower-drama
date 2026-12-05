@@ -1,4 +1,4 @@
-import os, json, time, re, pathlib, urllib.request, urllib.error, urllib.parse, http.client, shutil, datetime, unicodedata
+import os, json, time, re, pathlib, urllib.request, urllib.error, urllib.parse, http.client, shutil, datetime, unicodedata, random
 TOKEN=os.environ.get('NOTION_TOKEN')
 if not TOKEN: raise SystemExit('Missing NOTION_TOKEN repository secret')
 ROOT='41a26fd4d86d80e5ac94e79d297e626a'
@@ -127,8 +127,11 @@ def parse_page(page, default_date=''):
     return records
 
 def stale(ts, now, hours=24):
-    try: return now-datetime.datetime.fromisoformat(ts)>=datetime.timedelta(hours=hours)
+    try: age=now-datetime.datetime.fromisoformat(ts)
     except (ValueError,TypeError): return True
+    if os.environ.get('REFRESH_SCOPE','').strip(): return False
+    limit=datetime.timedelta(hours=6 if hours==1 else 168)
+    return age>=limit or (age>=limit/2 and random.random()<0.05)
 
 def covers_exist(entries):
     return all(not e.get('image') or (out/e['image']).is_file() for e in entries)
