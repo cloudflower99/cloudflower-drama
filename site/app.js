@@ -116,7 +116,7 @@ function append(){
   posterLink.href=url;posterLink.setAttribute('aria-label','查看 '+x.title+' 的详情和评价');
   if(x.image){const img=document.createElement('img');img.alt=x.title+' 海报';img.loading=shown===0&&cardIndex<2?'eager':'lazy';img.decoding='async';img.addEventListener('load',()=>cover.classList.toggle('portrait',img.naturalHeight>img.naturalWidth));if(shown===0&&cardIndex===0)img.fetchPriority='high';let fallback=!!x.thumbnail&&x.thumbnail!==x.image;img.addEventListener('error',()=>{if(fallback){fallback=false;img.src=x.image}else{img.remove();cover.append(element('span','poster-empty','☁ 暂无海报'))}});img.src=x.thumbnail||x.image;cover.append(img)}else cover.append(element('span','poster-empty','☁ 暂无海报'));
   posterLink.append(cover);card.append(posterLink);
-  const body=element('div','cardbody'),heading=element('h3'),titleLink=element('a','drama-title-link');titleLink.href=url;titleLink.setAttribute('aria-label',x.title+' 的全部评价');titleLink.title=x.title;const [mainTitle,englishTitle]=x.title_zh!=null||x.title_en!=null?[x.title_zh||'',x.title_en||'']:splitTitle(x.title);titleLink.append(element('span','title-main',mainTitle),element('span','title-en',englishTitle));heading.append(titleLink);body.append(element('p','date',x.date||'日期未注明'),heading);
+  const body=element('div','cardbody'),heading=element('h3'),titleLink=element('a','drama-title-link');titleLink.href=url;titleLink.setAttribute('aria-label',x.title+' 的全部评价');titleLink.title=x.title;const [mainTitle,englishTitle]=x.title_zh!=null||x.title_en!=null?[x.title_zh||'',x.title_en||'']:splitTitle(x.title);titleLink.append(element('span','title-main',mainTitle),element('span','title-en',englishTitle));heading.append(titleLink);const dateLine=element('p','date',x.date||'日期未注明');if(showUpdate(x)){const badge=element('span','update-badge','UPDATE');badge.title='这部剧有更新';dateLine.append(' ',badge)}body.append(dateLine,heading);
   const tags=tagList(x);if(tags.length)body.append(makeTags(tags,x));
   body.append(element('p','card-summary',(x.description||'暂无简介').replace(/\s+/g,' ').trim()));
   const stats=element('div','card-stats');stats.append(CloudLikes.button('drama',likeTarget(x)));
@@ -126,16 +126,51 @@ function append(){
   if(review)body.append(reviewPanel(review,x));else body.append(element('p','review-empty',reviewReady?'评价信息更新中…':reviewSyncState==='failed'?'短评暂时无法加载，请重试。':'短评正在加载…'));
   card.append(body);grid.append(card);cardIndex++
  }
- shown=Math.min(shown+size,filtered.length);more.hidden=shown>=filtered.length;count.textContent=`${filtered.length} 部剧集`;msg.hidden=filtered.length>0;msg.textContent='没有找到相关剧集，试试其他关键词或日期。'
+ shown=Math.min(shown+size,filtered.length);more.hidden=shown>=filtered.length;more.textContent='加载更多（还有 '+(filtered.length-shown)+' 部）';count.textContent=`${filtered.length} 部剧集`;msg.hidden=filtered.length>0;msg.textContent='没有找到相关剧集，试试其他关键词或日期。';updateDateNav()
 }
 function filter(preserve=false){let keep=preserve?shown:0,s=q.value.trim().toLocaleLowerCase(),tag=tagSelect.value;filtered=all.filter(x=>(!s||x.title.toLocaleLowerCase().includes(s))&&(!tag||tagList(x).some(t=>t.tag===tag))&&(s||tag||!dateFilter||dateFilter.value==='all'||(x.date||'undated')===dateFilter.value));if(sortOrder.value==='likes'&&CloudLikes.ready?.())filtered.sort((a,b)=>CloudLikes.count('drama',likeTarget(b))-CloudLikes.count('drama',likeTarget(a)));if(sortOrder.value==='rating'&&reviewReady)filtered.sort((a,b)=>{let x=reviewFor(a)?.score,y=reviewFor(b)?.score;return x==null?(y==null?0:1):y==null?-1:y-x});render(keep)}
+const dateNav=element('div','date-nav'),prevDay=element('button','date-nav-btn'),allDays=element('button','date-nav-btn','查看全部日期'),nextDay=element('button','date-nav-btn');
+prevDay.type=allDays.type=nextDay.type='button';dateNav.hidden=true;dateNav.append(prevDay,allDays,nextDay);document.querySelector('.more').after(dateNav);
+const dateList=()=>[...dateFilter.options].map(o=>o.value).filter(v=>v!=='all');
+const dateText=v=>v==='undated'?'日期未注明':v;
+function stepDate(step){const list=dateList(),target=list[list.indexOf(dateFilter.value)+step];if(!target)return;dateManuallySelected=true;dateFilter.value=target;q.value='';filter();document.querySelector('.listings').scrollIntoView({behavior:'smooth',block:'start'})}
+prevDay.addEventListener('click',()=>stepDate(1));nextDay.addEventListener('click',()=>stepDate(-1));
+allDays.addEventListener('click',()=>{dateManuallySelected=true;dateFilter.value='all';filter();document.querySelector('.listings').scrollIntoView({behavior:'smooth',block:'start'})});
+function updateDateNav(){
+ const list=dateList(),i=list.indexOf(dateFilter.value),single=i>=0&&!q.value.trim()&&!tagSelect.value;
+ dateNav.hidden=!single||shown<filtered.length;
+ if(!single)return;
+ count.textContent=dateText(list[i])+' 更新 '+filtered.length+' 部';
+ prevDay.hidden=i>=list.length-1;nextDay.hidden=i<=0;
+ if(!prevDay.hidden)prevDay.textContent='← 更早：'+dateText(list[i+1]);
+ if(!nextDay.hidden)nextDay.textContent='更新：'+dateText(list[i-1])+' →';
+}
 let renderQueued=false;
 function scheduleFilter(){if(renderQueued)return;renderQueued=true;requestAnimationFrame(()=>{renderQueued=false;filter(true)})}
 let searchTimer;const scheduleSearch=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>filter(),120)};document.querySelector('#search-form').addEventListener('submit',e=>{e.preventDefault();clearTimeout(searchTimer);filter()});q.addEventListener('input',e=>{if(!e.isComposing)scheduleSearch()});q.addEventListener('compositionend',scheduleSearch);if(dateFilter)dateFilter.addEventListener('change',()=>{dateManuallySelected=true;q.value='';filter()});more.addEventListener('click',append);sortOrder.addEventListener('change',()=>{updateSortNotice();filter()});document.addEventListener('cloudlikeschange',()=>{updateSortNotice();if(sortOrder.value==='likes'&&all.length)scheduleFilter()});
 const retryCatalog=element('button','inline-retry catalog-retry','重试加载目录');retryCatalog.type='button';retryCatalog.hidden=true;msg.after(retryCatalog);retryCatalog.addEventListener('click',loadCatalog);
 let catalogPartial=false;
+// 同一编号的多次发布：被更晚的完整版或范围更大的发布覆盖的旧发布不在首页显示；较新的发布带 UPDATE 标志。
+const UPDATE_DAYS=7;
+let updatedItems=new WeakSet();
+function epRange(t){let m=/[（(]\s*(?:更新)?\s*(\d+)\s*[-–—~至到]\s*(\d+)\s*(?:集|话)?\s*[)）]/.exec(t||'');if(m)return [Number(m[1]),Number(m[2])];m=/[（(]\s*更新[到至]\s*(\d+)\s*(?:集|话)?\s*[)）]/.exec(t||'');return m?[1,Number(m[1])]:null}
+function prepareCatalog(items){
+ const groups=new Map(),hidden=new Set();updatedItems=new WeakSet();
+ for(const x of items){if(!x.id)continue;let g=groups.get(x.id);if(!g){g=[];groups.set(x.id,g)}g.push(x)}
+ for(const g of groups.values()){
+  if(g.length<2)continue;
+  const sorted=[...g].sort((a,b)=>(a.date||'').localeCompare(b.date||'')||(a.added_at||'').localeCompare(b.added_at||''));
+  sorted.forEach((x,i)=>{
+   if(i>0)updatedItems.add(x);
+   const rx=epRange(x.title);
+   if(sorted.slice(i+1).some(y=>{const ry=epRange(y.title);return !ry||(rx?ry[0]<=rx[0]&&ry[1]>=rx[1]:ry[0]===1)}))hidden.add(x);
+  });
+ }
+ return items.filter(x=>!hidden.has(x));
+}
+const showUpdate=x=>updatedItems.has(x)&&x.date&&Date.now()-Date.parse(x.date)<UPDATE_DAYS*864e5;
 function applyCatalog(items,version,partial=false){
-  const previousDate=dateFilter.value;all=items;catalogVersion=version;catalogLoaded=true;catalogPartial=partial;
+  const previousDate=dateFilter.value;all=prepareCatalog(items);catalogVersion=version;catalogLoaded=true;catalogPartial=partial;
   if(!partial){
     const dates=[...new Set(all.map(x=>x.date||'undated'))].sort((a,b)=>a==='undated'?1:b==='undated'?-1:b.localeCompare(a));
     dateFilter.replaceChildren();const allDates=element('option','','全部日期');allDates.value='all';dateFilter.append(allDates);
@@ -156,7 +191,7 @@ async function loadCatalog(){
   if(!Array.isArray(data.items)||!data.generated)throw Error('invalid catalog');
   if(catalogVersion&&data.generated<catalogVersion){catalogStatus.textContent='目录暂未更新，显示已有内容。';return}
   catalogETag=r.headers.get('etag');if(data.generated===catalogVersion&&!catalogPartial){catalogStatus.textContent='';return}
-  applyCatalog(data.items,data.generated);cacheWrite('catalog',all,catalogVersion);
+  applyCatalog(data.items,data.generated);cacheWrite('catalog',data.items,catalogVersion);
   catalogStatus.textContent='';
  }catch{
   if(catalogLoaded){catalogStatus.textContent='目录更新暂不可用，显示已有内容。';retryCatalog.hidden=false}
