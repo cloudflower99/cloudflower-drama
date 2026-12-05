@@ -135,6 +135,12 @@ jobs:
           except Exception as exc:
               previews = {}
               print('Review preview skipped:', type(exc).__name__)
+          try:
+              snap = public_json('summary?by=id')
+              if isinstance(snap.get('dramas'), list) and snap.get('ready'):
+                  Path('site/summary.json').write_text(json.dumps({'dramas': snap['dramas'], 'revision': snap.get('revision'), 'ready': True}, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+          except Exception as exc:
+              print('Summary snapshot skipped:', type(exc).__name__)
           cards = []
           for i, x in enumerate(visible[:18]):
               title = str(x.get('title') or '')
