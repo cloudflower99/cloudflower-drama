@@ -146,7 +146,24 @@ def drama_post(path, body):
     if u.scheme!='https' or not u.hostname or u.username or u.password or u.query or u.fragment:raise ValueError('invalid registration URL')
     if os.environ.get('DRAMA_OPTIONS_DRY_RUN')=='1' and u.hostname=='api.cloudofflower.ccwu.cc':raise ValueError('dry run cannot access production registry')
     req=urllib.request.Request(base+path,data=json.dumps(body,ensure_ascii=False).encode(),method='POST',headers={'Authorization':'Bearer '+secret,'Content-Type':'application/json','User-Agent':'cloudflower-site-sync/1.0'})
-    with urllib.request.urlopen(req,timeout=120) as response:return json.load(response)
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(req,timeout=120) as response:return json.load(response)
+        except urllib.error.HTTPError as e:
+            if e.code!=503 or attempt==4:raise
+            time.sleep(min(5*(2**attempt),30))
+
+def registry_error(e):
+    if not isinstance(e,urllib.error.HTTPError):return type(e).__name__
+    text=''
+    try:
+        data=json.loads(e.read(2048).decode('utf-8','replace'))
+        if isinstance(data,dict) and isinstance(data.get('error'),str):text=data['error']
+    except Exception:pass
+    secret=os.environ.get('ADMIN_SYNC_SECRET','')
+    if secret:text=text.replace(secret,'[redacted]')
+    text=re.sub(r'(?i)Bearer\s+\S+|(?:secret_|ntn_)[A-Za-z0-9_-]+|[A-Za-z0-9]{40,}','[redacted]',text)[:200]
+    return 'HTTP '+str(e.code)+((': '+text) if text else '')
 
 def register_items(items):
     try:
@@ -155,11 +172,11 @@ def register_items(items):
         if len(ids)!=len(items) or any(x['_block_id'] not in ids or type(ids[x['_block_id']]) is not int or ids[x['_block_id']]<1 for x in items) or not isinstance(dramas,list) or not isinstance(options,list):raise ValueError('invalid registry result')
         known={d['id'] for d in dramas if not d.get('merged_into')}
         if not set(ids.values())<=known:raise ValueError('invalid registry groups')
-        print('编号统计：',json.dumps(result.get('stats',{}),ensure_ascii=False),flush=True)
+        print('编号统计：',json.dumps(result.get('stats',{}),ensure_ascii=False),'未获得编号 0 条',flush=True)
         print('需人工确认：',json.dumps(result.get('needs_review',[]),ensure_ascii=False),flush=True)
         return ids,dramas,options,names
     except Exception as e:
-        print('警告：登记不可用，保持原目录：',('HTTP '+str(e.code)) if isinstance(e,urllib.error.HTTPError) else type(e).__name__,flush=True);return None
+        print('警告：登记不可用，保持原目录：',registry_error(e),flush=True);return None
 
 # Strip only fully recognized parenthesized progress markers; titles themselves are never rewritten.
 _PROGRESS=re.compile(r'\(\s*(?:(?:(?:更新(?:到|至)?|全)\s*)?\d+\s*(?:集|话|話)?\s*[-–—~至到]\s*\d+\s*(?:集|话|話)?|更新(?:到|至)\s*\d+\s*(?:集|话|話)?|连载(?:中)?|已?完结|全\s*[0-9一二三四五六七八九十百]+\s*集)\s*\)',re.I)
@@ -300,7 +317,7 @@ if registration:
         drama_ids.update(ids); drama_names.update(names)
         sync_review_options(items,ids,dramas,stored_options)
     except Exception as e:
-        print('警告：选项登记不可用，保持原目录：',('HTTP '+str(e.code)) if isinstance(e,urllib.error.HTTPError) else type(e).__name__,flush=True)
+        print('警告：选项登记不可用，保持原目录：',registry_error(e),flush=True)
         ids=None
 if ids is not None:
     for x in items:
