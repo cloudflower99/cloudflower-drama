@@ -55,7 +55,7 @@ const markKey=x=>x.id?'#'+x.id:x.title;
 const markSelect=document.createElement('select');markSelect.id='mark-filter';markSelect.setAttribute('aria-label','按我的标记筛选');markSelect.innerHTML='<option value="">全部剧集</option><option value="fav">我的收藏</option><option value="unseen">没看过的</option>';tagSelect.after(markSelect);markSelect.addEventListener('change',()=>filter());
 function markButton(kind,x){
  const on=()=>!!marks[kind][markKey(x)],b=element('button','mark-button');b.type='button';
- const paint=()=>{b.textContent=on()?'★ 已收藏':'☆ 收藏';b.setAttribute('aria-pressed',String(on()))};
+ const paint=()=>{const word=document.createElement('span');word.className='lbl';word.textContent=on()?'已收藏':'收藏';b.replaceChildren(on()?'★ ':'☆ ',word);b.setAttribute('aria-pressed',String(on()))};
  paint();
  b.addEventListener('click',()=>{const k=markKey(x);if(marks[kind][k])delete marks[kind][k];else marks[kind][k]=Date.now();try{localStorage.setItem(MARK_KEY,JSON.stringify(marks))}catch{}paint();if(markSelect.value)scheduleFilter()});
  return b;
@@ -69,13 +69,15 @@ function makeTags(list,x){
   const paint=()=>{chip.textContent=tag.tag+' · '+tag.count;chip.setAttribute('aria-pressed',String(!!tag.selected));chip.title=tag.selected?'已选择，再点一次取消':'点击选择这个标签';chip.setAttribute('aria-label',tag.tag+'，'+tag.count+' 次选择'+(tag.selected?'，你已选择':''))};
   paint();
   chip.addEventListener('click',async()=>{
-   if(chip.disabled)return;chip.disabled=true;
+   if(chip.dataset.busy)return;chip.dataset.busy='1';
+   const prev={count:tag.count,selected:tag.selected};
+   tag.selected=!prev.selected;tag.count=Math.max(0,prev.count+(tag.selected?1:-1));paint();
    try{
-    const r=await fetch('https://api.cloudofflower.ccwu.cc/tags',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:x.id,tag:tag.tag,selected:!tag.selected})});
+    const r=await fetch('https://api.cloudofflower.ccwu.cc/tags',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:x.id,tag:tag.tag,selected:tag.selected})});
     const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||'操作失败，请稍后再试');
     tag.count=Number(data.count)||0;tag.selected=!!data.selected;rememberTag(x.id,tag.tag,tag.count,tag.selected);paint();
-   }catch(err){chip.textContent=err.message||'操作失败，请稍后再试';setTimeout(paint,2500)}
-   finally{chip.disabled=false}
+   }catch(err){tag.count=prev.count;tag.selected=prev.selected;chip.textContent=err.message||'操作失败，请稍后再试';setTimeout(paint,2500)}
+   finally{delete chip.dataset.busy}
   });
   wrap.append(chip);
  }
