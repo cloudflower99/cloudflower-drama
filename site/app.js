@@ -42,17 +42,20 @@ const sortNotice=document.createElement('span');sortNotice.setAttribute('role','
 const retryReviews=element('button','inline-retry','重试评价');retryReviews.type='button';retryReviews.hidden=true;retryReviews.addEventListener('click',refreshReviews);
 dateFilter.after(sortLabel,sortOrder,sortNotice,retryReviews);
 const tagSelect=document.createElement('select'),tagLabel=document.createElement('label');tagSelect.id='tag-filter';tagSelect.setAttribute('aria-label','按标签筛选');tagSelect.innerHTML='<option value="">全部标签</option>';tagLabel.htmlFor='tag-filter';tagLabel.textContent='剧集标签';sortNotice.after(tagLabel,tagSelect);let tagsById=new Map(),tagsReady=false;
+const TAG_LOCAL_KEY='cloudflower-tags-local';let localTags=new Map();try{localTags=new Map(JSON.parse(sessionStorage.getItem(TAG_LOCAL_KEY)||'[]'))}catch{}
+function rememberTag(id,tag,count,selected){localTags.set(JSON.stringify([id,tag]),{count,selected,until:Date.now()+90000});try{sessionStorage.setItem(TAG_LOCAL_KEY,JSON.stringify([...localTags]))}catch{}}
+function overlayTags(map){for(const [key,v] of localTags){if(!v||v.until<=Date.now()){localTags.delete(key);continue}try{const [id,tag]=JSON.parse(key);let list=map.get(id);if(!list){list=[];map.set(id,list)}let x=list.find(t=>t.tag===tag);if(x){x.count=v.count;x.selected=v.selected}else list.push({tag,count:v.count,selected:v.selected})}catch{}}}
 function tagList(x){return x.id?tagsById.get(x.id)||[]:[]}
-async function refreshTags(){try{let r=await fetch('https://api.cloudofflower.ccwu.cc/tags?by=id');if(!r.ok)throw Error();let data=await r.json();if(!Array.isArray(data.options)||!Array.isArray(data.tags))throw Error();let chosen=tagSelect.value;tagSelect.replaceChildren(new Option('全部标签',''));for(const t of data.options)tagSelect.add(new Option(t,t));if(data.options.includes(chosen))tagSelect.value=chosen;let map=new Map();for(const t of data.tags){if(!t.id)continue;let list=map.get(t.id);if(!list){list=[];map.set(t.id,list)}let e=list.find(v=>v.tag===t.tag);if(e){e.count+=t.count;e.selected=e.selected||!!t.selected}else list.push({tag:t.tag,count:t.count,selected:!!t.selected})}tagsById=map;tagsReady=true;tagSelect.disabled=false;tagSelect.title='标签筛选会查找全部日期';if(all.length)scheduleFilter()}catch{if(!tagsReady){tagSelect.disabled=true;tagSelect.title='标签暂时无法加载';}}}
+async function refreshTags(){try{let r=await fetch('https://api.cloudofflower.ccwu.cc/tags?by=id');if(!r.ok)throw Error();let data=await r.json();if(!Array.isArray(data.options)||!Array.isArray(data.tags))throw Error();let chosen=tagSelect.value;tagSelect.replaceChildren(new Option('全部标签',''));for(const t of data.options)tagSelect.add(new Option(t,t));if(data.options.includes(chosen))tagSelect.value=chosen;let map=new Map();for(const t of data.tags){if(!t.id)continue;let list=map.get(t.id);if(!list){list=[];map.set(t.id,list)}let e=list.find(v=>v.tag===t.tag);if(e){e.count+=t.count;e.selected=e.selected||!!t.selected}else list.push({tag:t.tag,count:t.count,selected:!!t.selected})}overlayTags(map);tagsById=map;tagsReady=true;tagSelect.disabled=false;tagSelect.title='标签筛选会查找全部日期';if(all.length)scheduleFilter()}catch{if(!tagsReady){tagSelect.disabled=true;tagSelect.title='标签暂时无法加载';}}}
 tagSelect.addEventListener('change',()=>filter());refreshTags();setInterval(()=>{if(!document.hidden)refreshTags()},300000);
-// 收藏和看过：只保存在访客自己的浏览器里。
+// 收藏：只保存在访客自己的浏览器里。
 const MARK_KEY='cloudflower-marks-v1';
 let marks={fav:{},seen:{}};try{const m=JSON.parse(localStorage.getItem(MARK_KEY)||'null');if(m&&m.fav&&m.seen)marks=m}catch{}
 const markKey=x=>x.id?'#'+x.id:x.title;
 const markSelect=document.createElement('select');markSelect.id='mark-filter';markSelect.setAttribute('aria-label','按我的标记筛选');markSelect.innerHTML='<option value="">全部剧集</option><option value="fav">我的收藏</option><option value="unseen">没看过的</option>';tagSelect.after(markSelect);markSelect.addEventListener('change',()=>filter());
 function markButton(kind,x){
  const on=()=>!!marks[kind][markKey(x)],b=element('button','mark-button');b.type='button';
- const paint=()=>{b.textContent=kind==='fav'?(on()?'★ 已收藏':'☆ 收藏'):(on()?'✓ 看过':'○ 看过');b.setAttribute('aria-pressed',String(on()))};
+ const paint=()=>{b.textContent=on()?'★ 已收藏':'☆ 收藏';b.setAttribute('aria-pressed',String(on()))};
  paint();
  b.addEventListener('click',()=>{const k=markKey(x);if(marks[kind][k])delete marks[kind][k];else marks[kind][k]=Date.now();try{localStorage.setItem(MARK_KEY,JSON.stringify(marks))}catch{}paint();if(markSelect.value)scheduleFilter()});
  return b;
@@ -70,7 +73,7 @@ function makeTags(list,x){
    try{
     const r=await fetch('https://api.cloudofflower.ccwu.cc/tags',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:x.id,tag:tag.tag,selected:!tag.selected})});
     const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||'操作失败，请稍后再试');
-    tag.count=Number(data.count)||0;tag.selected=!!data.selected;paint();
+    tag.count=Number(data.count)||0;tag.selected=!!data.selected;rememberTag(x.id,tag.tag,tag.count,tag.selected);paint();
    }catch(err){chip.textContent=err.message||'操作失败，请稍后再试';setTimeout(paint,2500)}
    finally{chip.disabled=false}
   });
@@ -101,6 +104,7 @@ async function refreshReviews(){
     reviewReady=true;if(changed)rebuildScores();if(all.length&&(changed||previousState!==reviewSyncState))scheduleFilter();
   }catch{if(hasReviewData)reviewReady=true;reviewSyncState=reviewReady?'stale':'failed';if(all.length&&previousState!==reviewSyncState)scheduleFilter()}finally{reviewFetchPending=false;updateSortNotice()}
 }
+if(!hasReviewData)fetch('summary.json').then(r=>r.ok?r.json():null).then(d=>{if(!d||!Array.isArray(d.dramas)||hasReviewData)return;reviewRows=d.dramas;hasReviewData=true;reviewReady=true;reviewRevision=d.ready&&d.revision!=null?String(d.revision):null;rebuildScores();updateSortNotice();if(all.length)scheduleFilter()}).catch(()=>{});
 rebuildScores();updateSortNotice();refreshReviews();setInterval(()=>{if(!document.hidden)refreshReviews()},120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshReviews()});window.addEventListener('online',refreshReviews);
 function element(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e}
 function renderStars(el,value){const n=Number(value);if(!Number.isFinite(n)||n<=0||n>5){el.textContent='未评分';return}const whole=Math.floor(n),half=n%1!==0;el.setAttribute('aria-label',n+' 星，满分 5 星');el.textContent='★'.repeat(whole);if(half){let h=document.createElement('span');h.style.cssText='position:relative;display:inline-block';h.textContent='☆';let f=document.createElement('span');f.setAttribute('aria-hidden','true');f.style.cssText='position:absolute;left:0;top:0;width:50%;overflow:hidden;white-space:nowrap';f.textContent='★';h.append(f);el.append(h)}el.append(document.createTextNode('☆'.repeat(5-Math.ceil(n))))}
@@ -131,8 +135,8 @@ function append(){
   const body=element('div','cardbody'),heading=element('h3'),titleLink=element('a','drama-title-link');titleLink.href=url;titleLink.setAttribute('aria-label',x.title+' 的全部评价');titleLink.title=x.title;const [mainTitle,englishTitle]=x.title_zh!=null||x.title_en!=null?[x.title_zh||'',x.title_en||'']:splitTitle(x.title);titleLink.append(element('span','title-main',mainTitle),element('span','title-en',englishTitle));heading.append(titleLink);const dateLine=element('p','date',x.date||'日期未注明');if(showUpdate(x)){const badge=element('span','update-badge','UPDATE');badge.title='这部剧有更新';dateLine.append(' ',badge)}body.append(dateLine,heading);
   const tags=tagList(x);if(tags.length)body.append(makeTags(tags,x));
   body.append(element('p','card-summary',(x.description||'暂无简介').replace(/\s+/g,' ').trim()));
-  const stats=element('div','card-stats');stats.append(CloudLikes.button('drama',likeTarget(x)),markButton('fav',x),markButton('seen',x));
-  if(review){const score=review.average?`★ ${review.average} / 5 · ${review.count} 条评分`:'☆ 暂无评分';stats.append(element('p','rating rating-live',score))}body.append(stats);
+  const stats=element('div','card-stats'),actions=element('div','card-actions');actions.append(CloudLikes.button('drama',likeTarget(x)));if(x.id)actions.append(CloudLikes.button('seen','#'+x.id));actions.append(markButton('fav',x));
+  if(review){const score=review.average?`★ ${review.average} / 5 · ${review.count} 条评分`:'☆ 暂无评分';stats.append(element('p','rating rating-live',score))}body.append(stats,actions);
   const links=element('div','card-links');for(const [name,raw] of Object.entries(x.links||{})){const group=resourceLink(name,raw);if(group)links.append(group)}if(links.childElementCount)body.append(links);
 
   if(review)body.append(reviewPanel(review,x));else body.append(element('p','review-empty',reviewReady?'评价信息更新中…':reviewSyncState==='failed'?'短评暂时无法加载，请重试。':'短评正在加载…'));
@@ -140,7 +144,7 @@ function append(){
  }
  shown=Math.min(shown+size,filtered.length);more.hidden=shown>=filtered.length;more.textContent='加载更多（还有 '+(filtered.length-shown)+' 部）';count.textContent=`${filtered.length} 部剧集`;msg.hidden=filtered.length>0;msg.textContent='没有找到相关剧集，试试其他关键词或日期。';updateDateNav()
 }
-function filter(preserve=false){let keep=preserve?shown:0,s=q.value.trim().toLocaleLowerCase(),tag=tagSelect.value,mark=markSelect.value;filtered=all.filter(x=>(!s||x.title.toLocaleLowerCase().includes(s)||(x.description||'').toLocaleLowerCase().includes(s)||tagList(x).some(t=>t.tag.toLocaleLowerCase().includes(s)))&&(!tag||tagList(x).some(t=>t.tag===tag))&&(!mark||(mark==='fav'?!!marks.fav[markKey(x)]:!marks.seen[markKey(x)]))&&(s||tag||mark==='fav'||!dateFilter||dateFilter.value==='all'||(x.date||'undated')===dateFilter.value));if(sortOrder.value==='likes'&&CloudLikes.ready?.())filtered.sort((a,b)=>CloudLikes.count('drama',likeTarget(b))-CloudLikes.count('drama',likeTarget(a)));if(sortOrder.value==='rating'&&reviewReady)filtered.sort((a,b)=>{let x=reviewFor(a)?.score,y=reviewFor(b)?.score;return x==null?(y==null?0:1):y==null?-1:y-x});render(keep)}
+function filter(preserve=false){let keep=preserve?shown:0,s=q.value.trim().toLocaleLowerCase(),tag=tagSelect.value,mark=markSelect.value;filtered=all.filter(x=>(!s||x.title.toLocaleLowerCase().includes(s)||(x.description||'').toLocaleLowerCase().includes(s)||tagList(x).some(t=>t.tag.toLocaleLowerCase().includes(s)))&&(!tag||tagList(x).some(t=>t.tag===tag))&&(!mark||(mark==='fav'?!!marks.fav[markKey(x)]:!(x.id&&CloudLikes.liked('seen','#'+x.id))))&&(s||tag||mark==='fav'||!dateFilter||dateFilter.value==='all'||(x.date||'undated')===dateFilter.value));if(sortOrder.value==='likes'&&CloudLikes.ready?.())filtered.sort((a,b)=>CloudLikes.count('drama',likeTarget(b))-CloudLikes.count('drama',likeTarget(a)));if(sortOrder.value==='rating'&&reviewReady)filtered.sort((a,b)=>{let x=reviewFor(a)?.score,y=reviewFor(b)?.score;return x==null?(y==null?0:1):y==null?-1:y-x});render(keep)}
 const dateNav=element('div','date-nav'),prevDay=element('button','date-nav-btn'),allDays=element('button','date-nav-btn','查看全部日期'),nextDay=element('button','date-nav-btn');
 prevDay.type=allDays.type=nextDay.type='button';dateNav.hidden=true;dateNav.append(prevDay,allDays,nextDay);document.querySelector('.more').after(dateNav);
 const dateList=()=>[...dateFilter.options].map(o=>o.value).filter(v=>v!=='all');
@@ -174,7 +178,7 @@ function restoreView(){
 }
 let renderQueued=false;
 function scheduleFilter(){if(renderQueued)return;renderQueued=true;requestAnimationFrame(()=>{renderQueued=false;filter(true)})}
-let searchTimer;const scheduleSearch=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>filter(),120)};document.querySelector('#search-form').addEventListener('submit',e=>{e.preventDefault();clearTimeout(searchTimer);filter()});q.addEventListener('input',e=>{if(!e.isComposing)scheduleSearch()});q.addEventListener('compositionend',scheduleSearch);if(dateFilter)dateFilter.addEventListener('change',()=>{dateManuallySelected=true;q.value='';filter()});more.addEventListener('click',append);sortOrder.addEventListener('change',()=>{updateSortNotice();filter()});document.addEventListener('cloudlikeschange',()=>{updateSortNotice();if(sortOrder.value==='likes'&&all.length)scheduleFilter()});
+let searchTimer;const scheduleSearch=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>filter(),120)};document.querySelector('#search-form').addEventListener('submit',e=>{e.preventDefault();clearTimeout(searchTimer);filter()});q.addEventListener('input',e=>{if(!e.isComposing)scheduleSearch()});q.addEventListener('compositionend',scheduleSearch);if(dateFilter)dateFilter.addEventListener('change',()=>{dateManuallySelected=true;q.value='';filter()});more.addEventListener('click',append);sortOrder.addEventListener('change',()=>{updateSortNotice();filter()});document.addEventListener('cloudlikeschange',()=>{updateSortNotice();if((sortOrder.value==='likes'||markSelect.value==='unseen')&&all.length)scheduleFilter()});
 const retryCatalog=element('button','inline-retry catalog-retry','重试加载目录');retryCatalog.type='button';retryCatalog.hidden=true;msg.after(retryCatalog);retryCatalog.addEventListener('click',loadCatalog);
 let catalogPartial=false;
 // 同一编号的多次发布：被更晚的完整版或范围更大的发布覆盖的旧发布不在首页显示；较新的发布带 UPDATE 标志。
