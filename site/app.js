@@ -52,7 +52,7 @@ tagSelect.addEventListener('change',()=>filter());refreshTags();setInterval(()=>
 const MARK_KEY='cloudflower-marks-v1';
 let marks={fav:{},seen:{}};try{const m=JSON.parse(localStorage.getItem(MARK_KEY)||'null');if(m&&m.fav&&m.seen)marks=m}catch{}
 const markKey=x=>x.id?'#'+x.id:x.title;
-const markSelect=document.createElement('select');markSelect.id='mark-filter';markSelect.setAttribute('aria-label','按我的标记筛选');markSelect.innerHTML='<option value="">全部剧集</option><option value="fav">我的收藏</option><option value="seen">我看过的</option><option value="unseen">没看过的</option>';tagSelect.after(markSelect);markSelect.addEventListener('change',()=>filter());
+const markSelect=document.createElement('select');markSelect.id='mark-filter';markSelect.setAttribute('aria-label','按我的标记筛选');markSelect.innerHTML='<option value="">全部剧集</option><option value="fav">我的收藏</option><option value="seen">我看过的</option><option value="unseen">没看过的</option>';const markLabel=document.createElement('label');markLabel.htmlFor='mark-filter';markLabel.textContent='我的标记';tagSelect.after(markLabel,markSelect);markSelect.addEventListener('change',()=>filter());
 function markButton(kind,x){
  const on=()=>!!marks[kind][markKey(x)],b=element('button','mark-button');b.type='button';
  const paint=()=>{const word=document.createElement('span');word.className='lbl';word.textContent=on()?'已收藏':'收藏';b.replaceChildren(on()?'★ ':'☆ ',word);b.setAttribute('aria-pressed',String(on()))};
