@@ -7,11 +7,11 @@ function resourceLink(name,raw){
 
 const grid=document.querySelector('#grid'), count=document.querySelector('#count'), msg=document.querySelector('#message'), more=document.querySelector('#more'), q=document.querySelector('#q'), dateFilter=document.querySelector('#date-filter');
 let all=[],filtered=[],shown=0;const size=18;
-const mobileView=matchMedia('(max-width:600px)'),viewList=document.querySelector('#view-list'),viewGrid=document.querySelector('#view-grid'),viewStorageKey='cloudflower-catalog-view-v1';
+const mobileView=matchMedia('(max-width:600px)'),narrowView=matchMedia('(max-width:359px)'),viewList=document.querySelector('#view-list'),viewGrid=document.querySelector('#view-grid'),viewStorageKey='cloudflower-catalog-view-v1';
 let savedView=null;try{savedView=localStorage.getItem(viewStorageKey)}catch{}if(!['list','grid'].includes(savedView))savedView=null;
-function setView(mode,persist=false){grid.dataset.view=mode;viewList.setAttribute('aria-pressed',String(mode==='list'));viewGrid.setAttribute('aria-pressed',String(mode==='grid'));if(persist){savedView=mode;try{localStorage.setItem(viewStorageKey,mode)}catch{}}}
+function setView(mode,persist=false){if(narrowView.matches){mode='list';persist=false}grid.dataset.view=mode;viewList.setAttribute('aria-pressed',String(mode==='list'));viewGrid.setAttribute('aria-pressed',String(mode==='grid'));if(persist){savedView=mode;try{localStorage.setItem(viewStorageKey,mode)}catch{}}}
 function autoView(){if(!savedView)setView(mobileView.matches?'list':'grid')}
-viewList.addEventListener('click',()=>setView('list',true));viewGrid.addEventListener('click',()=>setView('grid',true));if(mobileView.addEventListener)mobileView.addEventListener('change',autoView);else if(mobileView.addListener)mobileView.addListener(autoView);setView(savedView||(mobileView.matches?'list':'grid'));
+viewList.addEventListener('click',()=>setView('list',true));viewGrid.addEventListener('click',()=>setView('grid',true));if(mobileView.addEventListener)mobileView.addEventListener('change',autoView);else if(mobileView.addListener)mobileView.addListener(autoView);const restoreWidthView=()=>setView(savedView||(mobileView.matches?'list':'grid'));if(narrowView.addEventListener)narrowView.addEventListener('change',restoreWidthView);else if(narrowView.addListener)narrowView.addListener(restoreWidthView);restoreWidthView();
 
 let dateManuallySelected=false,catalogLoaded=false,catalogVersion=null,catalogPending=false,catalogETag=null,catalogFetched=false;
 let reviewRows=[],reviewById=new Map(),reviewReady=false,hasReviewData=false,reviewFetchPending=false,reviewSyncState='loading',reviewRevision=null;
@@ -52,7 +52,7 @@ tagSelect.addEventListener('change',()=>filter());refreshTags();setInterval(()=>
 const MARK_KEY='cloudflower-marks-v1';
 let marks={fav:{},seen:{}};try{const m=JSON.parse(localStorage.getItem(MARK_KEY)||'null');if(m&&m.fav&&m.seen)marks=m}catch{}
 const markKey=x=>x.id?'#'+x.id:x.title;
-const markSelect=document.createElement('select');markSelect.id='mark-filter';markSelect.setAttribute('aria-label','按我的标记筛选');markSelect.innerHTML='<option value="">全部剧集</option><option value="fav">我的收藏</option><option value="unseen">没看过的</option>';tagSelect.after(markSelect);markSelect.addEventListener('change',()=>filter());
+const markSelect=document.createElement('select');markSelect.id='mark-filter';markSelect.setAttribute('aria-label','按我的标记筛选');markSelect.innerHTML='<option value="">全部剧集</option><option value="fav">我的收藏</option><option value="seen">我看过的</option><option value="unseen">没看过的</option>';tagSelect.after(markSelect);markSelect.addEventListener('change',()=>filter());
 function markButton(kind,x){
  const on=()=>!!marks[kind][markKey(x)],b=element('button','mark-button');b.type='button';
  const paint=()=>{const word=document.createElement('span');word.className='lbl';word.textContent=on()?'已收藏':'收藏';b.replaceChildren(on()?'★ ':'☆ ',word);b.setAttribute('aria-pressed',String(on()))};
@@ -60,6 +60,7 @@ function markButton(kind,x){
  b.addEventListener('click',()=>{const k=markKey(x);if(marks[kind][k])delete marks[kind][k];else marks[kind][k]=Date.now();try{localStorage.setItem(MARK_KEY,JSON.stringify(marks))}catch{}paint();if(markSelect.value)scheduleFilter()});
  return b;
 }
+window.addEventListener('pageshow',()=>{try{const m=JSON.parse(localStorage.getItem(MARK_KEY)||'null');if(m&&m.fav&&m.seen){marks=m;if(all.length)scheduleFilter()}}catch{}});
 const CARD_TAGS=4;
 function makeTags(list,x){
  const wrap=element('div','card-tags');wrap.setAttribute('aria-label','观众选择的剧集标签，点击可选择或取消');
@@ -146,7 +147,7 @@ function append(){
  }
  shown=Math.min(shown+size,filtered.length);more.hidden=shown>=filtered.length;more.textContent='加载更多（还有 '+(filtered.length-shown)+' 部）';count.textContent=`${filtered.length} 部剧集`;msg.hidden=filtered.length>0;msg.textContent='没有找到相关剧集，试试其他关键词或日期。';updateDateNav()
 }
-function filter(preserve=false){let keep=preserve?shown:0,s=q.value.trim().toLocaleLowerCase(),tag=tagSelect.value,mark=markSelect.value;filtered=all.filter(x=>(!s||x.title.toLocaleLowerCase().includes(s)||(x.description||'').toLocaleLowerCase().includes(s)||tagList(x).some(t=>t.tag.toLocaleLowerCase().includes(s)))&&(!tag||tagList(x).some(t=>t.tag===tag))&&(!mark||(mark==='fav'?!!marks.fav[markKey(x)]:!(x.id&&CloudLikes.liked('seen','#'+x.id))))&&(s||tag||mark==='fav'||!dateFilter||dateFilter.value==='all'||(x.date||'undated')===dateFilter.value));if(sortOrder.value==='likes'&&CloudLikes.ready?.())filtered.sort((a,b)=>CloudLikes.count('drama',likeTarget(b))-CloudLikes.count('drama',likeTarget(a)));if(sortOrder.value==='rating'&&reviewReady)filtered.sort((a,b)=>{let x=reviewFor(a)?.score,y=reviewFor(b)?.score;return x==null?(y==null?0:1):y==null?-1:y-x});render(keep)}
+function filter(preserve=false){let keep=preserve?shown:0,s=q.value.trim().toLocaleLowerCase(),tag=tagSelect.value,mark=markSelect.value;filtered=all.filter(x=>(!s||x.title.toLocaleLowerCase().includes(s)||(x.description||'').toLocaleLowerCase().includes(s)||tagList(x).some(t=>t.tag.toLocaleLowerCase().includes(s)))&&(!tag||tagList(x).some(t=>t.tag===tag))&&(!mark||(mark==='fav'?!!marks.fav[markKey(x)]:(mark==='seen')===!!(x.id&&CloudLikes.liked('seen','#'+x.id))))&&(s||tag||mark==='fav'||mark==='seen'||!dateFilter||dateFilter.value==='all'||(x.date||'undated')===dateFilter.value));if(sortOrder.value==='likes'&&CloudLikes.ready?.())filtered.sort((a,b)=>CloudLikes.count('drama',likeTarget(b))-CloudLikes.count('drama',likeTarget(a)));if(sortOrder.value==='rating'&&reviewReady)filtered.sort((a,b)=>{let x=reviewFor(a)?.score,y=reviewFor(b)?.score;return x==null?(y==null?0:1):y==null?-1:y-x});render(keep)}
 const dateNav=element('div','date-nav'),prevDay=element('button','date-nav-btn'),allDays=element('button','date-nav-btn','查看全部日期'),nextDay=element('button','date-nav-btn');
 prevDay.type=allDays.type=nextDay.type='button';dateNav.hidden=true;dateNav.append(prevDay,allDays,nextDay);document.querySelector('.more').after(dateNav);
 const dateList=()=>[...dateFilter.options].map(o=>o.value).filter(v=>v!=='all');
@@ -155,7 +156,7 @@ function stepDate(step){const list=dateList(),target=list[list.indexOf(dateFilte
 prevDay.addEventListener('click',()=>stepDate(1));nextDay.addEventListener('click',()=>stepDate(-1));
 allDays.addEventListener('click',()=>{dateManuallySelected=true;dateFilter.value='all';filter();document.querySelector('.listings').scrollIntoView({behavior:'smooth',block:'start'})});
 function updateDateNav(){
- const list=dateList(),i=list.indexOf(dateFilter.value),single=i>=0&&!q.value.trim()&&!tagSelect.value&&markSelect.value!=='fav';
+ const list=dateList(),i=list.indexOf(dateFilter.value),single=i>=0&&!q.value.trim()&&!tagSelect.value&&!['fav','seen'].includes(markSelect.value);
  dateNav.hidden=!single||shown<filtered.length;
  if(!single)return;
  count.textContent=dateText(list[i])+' 更新 '+filtered.length+' 部';
@@ -180,7 +181,7 @@ function restoreView(){
 }
 let renderQueued=false;
 function scheduleFilter(){if(renderQueued)return;renderQueued=true;requestAnimationFrame(()=>{renderQueued=false;filter(true)})}
-let searchTimer;const scheduleSearch=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>filter(),120)};document.querySelector('#search-form').addEventListener('submit',e=>{e.preventDefault();clearTimeout(searchTimer);filter()});q.addEventListener('input',e=>{if(!e.isComposing)scheduleSearch()});q.addEventListener('compositionend',scheduleSearch);if(dateFilter)dateFilter.addEventListener('change',()=>{dateManuallySelected=true;q.value='';filter()});more.addEventListener('click',append);sortOrder.addEventListener('change',()=>{updateSortNotice();filter()});document.addEventListener('cloudlikeschange',()=>{updateSortNotice();if((sortOrder.value==='likes'||markSelect.value==='unseen')&&all.length)scheduleFilter()});
+let searchTimer;const scheduleSearch=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>filter(),120)};document.querySelector('#search-form').addEventListener('submit',e=>{e.preventDefault();clearTimeout(searchTimer);filter()});q.addEventListener('input',e=>{if(!e.isComposing)scheduleSearch()});q.addEventListener('compositionend',scheduleSearch);if(dateFilter)dateFilter.addEventListener('change',()=>{dateManuallySelected=true;q.value='';filter()});more.addEventListener('click',append);sortOrder.addEventListener('change',()=>{updateSortNotice();filter()});document.addEventListener('cloudlikeschange',()=>{updateSortNotice();if((sortOrder.value==='likes'||(markSelect.value==='unseen'||markSelect.value==='seen'))&&all.length)scheduleFilter()});
 const retryCatalog=element('button','inline-retry catalog-retry','重试加载目录');retryCatalog.type='button';retryCatalog.hidden=true;msg.after(retryCatalog);retryCatalog.addEventListener('click',loadCatalog);
 let catalogPartial=false;
 // 同一编号的多次发布：被更晚的完整版或范围更大的发布覆盖的旧发布不在首页显示；较新的发布带 UPDATE 标志。
