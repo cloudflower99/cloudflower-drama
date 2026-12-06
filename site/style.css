@@ -311,3 +311,7 @@ body #grid .cardbody>.card-actions+.card-reviews{margin-top:12px}
  body #grid[data-view="list"] .card-actions .like-button,body #grid[data-view="list"] .card-actions .mark-button{height:34px;font-size:12.5px;padding:0 6px}
  body #grid[data-view="grid"] .card-actions{grid-template-columns:repeat(auto-fit,minmax(60px,1fr))}
 }
+
+/* 详情页三个操作按钮统一尺寸，空间不足时等比例收缩。 */
+.drama-detail .card-actions{display:grid;grid-template-columns:repeat(3,minmax(0,96px));justify-content:start;gap:8px;margin:12px 0 16px;container-type:normal}
+.drama-detail .card-actions .like-button,.drama-detail .card-actions .mark-button{box-sizing:border-box;width:100%;height:32px;min-width:0;padding:0 6px;font-size:13px;border-radius:10px;gap:.3em}
