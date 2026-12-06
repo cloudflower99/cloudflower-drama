@@ -309,9 +309,16 @@ body #grid .cardbody>.card-actions+.card-reviews{margin-top:12px}
  body #grid[data-view="list"] .card>.cardbody>.card-links{grid-column:1 / -1;grid-row:7}
  body #grid[data-view="list"] .card>.cardbody>.card-reviews,body #grid[data-view="list"] .card>.cardbody>.review-empty{grid-column:1 / -1;grid-row:8}
  body #grid[data-view="list"] .card-actions .like-button,body #grid[data-view="list"] .card-actions .mark-button{height:34px;font-size:12.5px;padding:0 6px}
- body #grid[data-view="grid"] .card-actions{grid-template-columns:repeat(auto-fit,minmax(60px,1fr))}
 }
 
 /* 详情页三个操作按钮统一尺寸，空间不足时等比例收缩。 */
 .drama-detail .card-actions{display:grid;grid-template-columns:repeat(3,minmax(0,96px));justify-content:start;gap:8px;margin:12px 0 16px;container-type:normal}
 .drama-detail .card-actions .like-button,.drama-detail .card-actions .mark-button{box-sizing:border-box;width:100%;height:32px;min-width:0;padding:0 6px;font-size:13px;border-radius:10px;gap:.3em}
+
+/* 首页按钮间距和手机双列按钮布局。 */
+#grid .card-actions .like-button,#grid .card-actions .mark-button{gap:.3em}
+@media(max-width:600px){
+ #grid[data-view="grid"] .card-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;width:calc(100% + 4px);position:relative;left:-2px}
+ #grid[data-view="grid"] .card-actions .like-button,#grid[data-view="grid"] .card-actions .mark-button{width:100%;height:46px;padding:4px 0;flex-wrap:wrap;align-content:center;justify-content:center;column-gap:.1em;row-gap:3px;letter-spacing:-.06em;font-size:12.5px;line-height:1.1}
+ #grid[data-view="grid"] .card-actions .lbl{order:3;flex:0 0 100%;text-align:center;font-size:11px;font-weight:600}
+}
