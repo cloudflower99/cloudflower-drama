@@ -346,3 +346,5 @@ body #grid.grid.wall[data-view]{display:grid;grid-template-columns:repeat(auto-f
 .pager-btn[aria-current="page"]{background:var(--accent);border-color:var(--accent);color:#fff}
 .pager-btn:disabled{opacity:.45;cursor:default}
 .pager-gap{color:var(--muted);padding:0 2px}
+
+@media(max-width:600px){header .nav{flex-wrap:wrap;gap:6px 10px;padding-top:10px;padding-bottom:10px}header .nav .brand{white-space:nowrap;flex-shrink:0}header .nav-actions{flex-wrap:wrap;max-width:100%}}
