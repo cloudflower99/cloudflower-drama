@@ -74,7 +74,7 @@ jobs:
       - name: Embed catalog for fast first display
         run: |
           python - <<'PYCODE'
-          import json
+          import json, os
           from pathlib import Path
           data = json.loads(Path('site/data.json').read_text(encoding='utf-8'))
           if not isinstance(data.get('items'), list) or not data.get('generated'):
@@ -114,7 +114,7 @@ jobs:
               chunks[k].append(y)
           for k in order:
               (chunk_dir / (k + '.json')).write_text(json.dumps({'items': chunks[k]}, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
-          (chunk_dir / 'index.json').write_text(json.dumps({'generated': data['generated'], 'total': len(lite_items), 'chunks': [{'key': k, 'count': len(chunks[k])} for k in order]}, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+          (chunk_dir / 'index.json').write_text(json.dumps({'generated': data['generated'], 'build': os.environ.get('GITHUB_SHA', '')[:12], 'total': len(lite_items), 'chunks': [{'key': k, 'count': len(chunks[k])} for k in order]}, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
           home_payload = json.dumps({'generated': data['generated'], 'partial': True, 'items': visible}, ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c').replace('>', r'\u003e').replace('&', r'\u0026')
           options = '<option value="all">全部日期</option>' + ''.join('<option value="' + esc(d) + '"' + (' selected' if d == selected else '') + '>' + ('日期未注明' if d == 'undated' else esc(d)) + '</option>' for d in dates)
           # Public review snapshots are optional; failure must not block publishing.
@@ -215,7 +215,7 @@ jobs:
           if html.count('</body>') != 1:
               raise SystemExit('Expected exactly one body closing tag')
           review_payload = json.dumps(previews, ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c').replace('>', r'\u003e').replace('&', r'\u0026')
-          html = html.replace('</head>', '<link rel="preconnect" href="https://api.cloudofflower.ccwu.cc" crossorigin></head>', 1)
+          html = html.replace('</head>', '<meta name="cf-build" content="' + os.environ.get('GITHUB_SHA', '')[:12] + '"><link rel="preconnect" href="https://api.cloudofflower.ccwu.cc" crossorigin></head>', 1)
           html = html.replace('</body>', '<script type="application/json" id="catalog-bootstrap">' + home_payload + '</script><script type="application/json" id="review-bootstrap">' + review_payload + '</script></body>')
           page.write_text(html, encoding='utf-8')
           PYCODE

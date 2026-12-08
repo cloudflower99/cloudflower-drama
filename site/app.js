@@ -220,6 +220,16 @@ function setMode(wall){
 modeLatest.addEventListener('click',()=>{if(location.hash==='#all')history.replaceState(null,'',location.pathname+location.search);setMode(false)});
 modeWall.addEventListener('click',()=>setMode(true));
 window.addEventListener('hashchange',()=>{if(location.hash==='#all')setMode(true)});
+// 目录更新后，如果访客停留在较早的日期，提示有新的更新。
+const updateBanner=element('button','update-banner');updateBanner.type='button';updateBanner.hidden=true;document.querySelector('.date-controls').before(updateBanner);
+let knownNewest=null;
+updateBanner.addEventListener('click',()=>{
+ updateBanner.hidden=true;
+ if(typeof setMode==='function'&&wallMode){setMode(false);return}
+ const first=[...dateFilter.options].map(o=>o.value).find(v=>v!=='all');if(!first)return;
+ dateManuallySelected=false;dateFilter.value=first;q.value='';filter();
+ document.querySelector('.listings').scrollIntoView({behavior:'smooth',block:'start'});
+});
 let renderQueued=false;
 function scheduleFilter(){if(renderQueued)return;renderQueued=true;requestAnimationFrame(()=>{renderQueued=false;filter(true)})}
 let searchTimer;const scheduleSearch=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>filter(),120)};document.querySelector('#search-form').addEventListener('submit',e=>{e.preventDefault();clearTimeout(searchTimer);filter()});q.addEventListener('input',e=>{if(!e.isComposing)scheduleSearch()});q.addEventListener('compositionend',scheduleSearch);if(dateFilter)dateFilter.addEventListener('change',()=>{dateManuallySelected=true;q.value='';filter()});more.addEventListener('click',append);sortOrder.addEventListener('change',()=>{updateSortNotice();filter()});document.addEventListener('cloudlikeschange',()=>{updateSortNotice();if((sortOrder.value==='likes'||(markSelect.value==='unseen'||markSelect.value==='seen'))&&all.length)scheduleFilter()});
@@ -251,6 +261,10 @@ function applyCatalog(items,version,partial=false){
     dateFilter.replaceChildren();const allDates=element('option','','全部日期');allDates.value='all';dateFilter.append(allDates);
     for(const date of dates){const opt=element('option','',date==='undated'?'日期未注明':date);opt.value=date;dateFilter.append(opt)}
     dateFilter.value=dateManuallySelected&&(previousDate==='all'||dates.includes(previousDate))?previousDate:(dates[0]||'all');
+    const newest=dates.find(d=>d!=='undated')||null;
+    if(knownNewest&&newest&&newest>knownNewest&&dateFilter.value!==newest){updateBanner.textContent='有新更新（'+newest+'），点此查看';updateBanner.hidden=false}
+    else if(dateFilter.value===newest)updateBanner.hidden=true;
+    if(newest)knownNewest=newest;
   }
   document.querySelector('#updated').textContent='最近同步：'+new Date(version).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'});
   filter(true);
@@ -266,6 +280,12 @@ async function loadCatalog(){
  try{
   const index=await withRetry(()=>fetchJSON('catalog/index.json',15000));
   if(!index||!Array.isArray(index.chunks)||!index.generated)throw Error('invalid index');
+  // 网站代码已更新而当前页面还是旧版本：自动重新加载一次。
+  const pageBuild=document.querySelector('meta[name="cf-build"]')?.content||'';
+  if(index.build&&pageBuild&&index.build!==pageBuild){
+   let tried=null;try{tried=sessionStorage.getItem('cloudflower-reloaded')}catch{}
+   if(tried!==index.build){try{sessionStorage.setItem('cloudflower-reloaded',index.build)}catch{}location.replace(location.pathname+'?b='+encodeURIComponent(index.build)+location.hash);return}
+  }
   catalogFetched=true;total=index.total||0;
   if(catalogVersion&&index.generated<catalogVersion){catalogStatus.textContent='';return}
   if(index.generated===catalogVersion&&!catalogPartial){catalogStatus.textContent='';return}
@@ -298,5 +318,6 @@ const initial=useSaved?savedSnapshot:bootstrap;
 if(validSnapshot(initial))applyCatalog(initial.items,initial.generated,!useSaved&&!!bootstrap.partial);
 loadCatalog();setInterval(()=>{if(!document.hidden)loadCatalog()},300000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)loadCatalog()});window.addEventListener('online',loadCatalog);
+window.addEventListener('pageshow',e=>{if(e.persisted)loadCatalog()});
 
 {let startWall=location.hash==='#all';try{startWall=startWall||sessionStorage.getItem('cloudflower-mode')==='wall'}catch{}if(startWall)setMode(true)}
