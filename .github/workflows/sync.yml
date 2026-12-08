@@ -94,6 +94,27 @@ jobs:
               dates.append('undated')
           selected = dates[0] if dates else 'all'
           visible = [x for x in data['items'] if selected == 'all' or (x.get('date') or 'undated') == selected]
+          lite_items = []
+          for x in data['items']:
+              y = {k: v for k, v in x.items() if k != 'rating'}
+              d = re.sub(r'\s+', ' ', str(y.get('description') or '')).strip()
+              y['description'] = d[:160] + ('…' if len(d) > 160 else '')
+              lite_items.append(y)
+          def chunk_key(x):
+              d = str(x.get('date') or '')
+              if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', d): return 'undated'
+              day = int(d[8:])
+              return d[:7] + ('a' if day <= 10 else 'b' if day <= 20 else 'c')
+          chunk_dir = Path('site/catalog'); chunk_dir.mkdir(exist_ok=True)
+          for old in chunk_dir.glob('*.json'): old.unlink()
+          chunks, order = {}, []
+          for y in lite_items:
+              k = chunk_key(y)
+              if k not in chunks: chunks[k] = []; order.append(k)
+              chunks[k].append(y)
+          for k in order:
+              (chunk_dir / (k + '.json')).write_text(json.dumps({'items': chunks[k]}, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+          (chunk_dir / 'index.json').write_text(json.dumps({'generated': data['generated'], 'total': len(lite_items), 'chunks': [{'key': k, 'count': len(chunks[k])} for k in order]}, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
           home_payload = json.dumps({'generated': data['generated'], 'partial': True, 'items': visible}, ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c').replace('>', r'\u003e').replace('&', r'\u0026')
           options = '<option value="all">全部日期</option>' + ''.join('<option value="' + esc(d) + '"' + (' selected' if d == selected else '') + '>' + ('日期未注明' if d == 'undated' else esc(d)) + '</option>' for d in dates)
           # Public review snapshots are optional; failure must not block publishing.
